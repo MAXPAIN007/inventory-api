@@ -4,7 +4,7 @@
 
 **Blocked by:** 03 (Sign out and the rest of the Session lifecycle)
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] `PUT /auth/password` takes `{ "currentPassword", "newPassword" }` and works for `admin`, `manager` and `viewer`. Without a Session it returns `401`.
 - [ ] On success it returns `204` and sets a new `sid` cookie. The new password works at sign-in and the old one does not.
