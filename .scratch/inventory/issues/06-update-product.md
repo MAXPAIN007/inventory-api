@@ -4,7 +4,7 @@
 
 **Blocked by:** 05 (Current stock)
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] `PATCH /products/:id` with `name` and/or `unit` returns `200` with the updated Product view and a new `updatedAt`. It is allowed for `admin` only, through `requireRole(...)`. A `manager` and a `viewer` get `403 forbidden`. No Session gets `401`.
 - [ ] A body with `sku`, any other unknown field, no field at all, or an invalid value returns `400 invalid_request`. The name and unit follow the same rules as at creation.
