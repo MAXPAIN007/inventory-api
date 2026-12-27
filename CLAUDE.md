@@ -60,3 +60,8 @@ We use sequential, incremental development with vertical slices at the ticket le
   5. Push the ticket branch.
   6. Merge the ticket branch into `dev`.
   7. Push `dev`.
+
+## Completed features
+
+- Do not read the specs and tickets of a completed feature unless the current task needs them.
+- Keep all files of a completed feature in `.scratch/`. Do not delete, move or rewrite them. A mentor reviews them.
