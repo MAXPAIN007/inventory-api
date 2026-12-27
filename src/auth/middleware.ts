@@ -1,7 +1,7 @@
 import { parse } from "cookie";
 import type { RequestHandler } from "express";
 import type { Db } from "../db/client.js";
-import { findSession, type AuthContext } from "./sessions.js";
+import { findSession, type AuthContext, type Role } from "./sessions.js";
 
 export const SESSION_COOKIE = "sid";
 
@@ -25,6 +25,24 @@ export function authenticate(db: Db, clock: () => number): RequestHandler {
       return;
     }
     req.auth = auth;
+    next();
+  };
+}
+
+/**
+ * Allows only the listed Roles. Mount it behind `authenticate`: another Role
+ * gets 403 `forbidden`, and a request without a Session gets 401.
+ */
+export function requireRole(...allowed: Role[]): RequestHandler {
+  return (req, res, next) => {
+    if (!req.auth) {
+      res.status(401).json({ error: "unauthorized" });
+      return;
+    }
+    if (!allowed.includes(req.auth.user.role)) {
+      res.status(403).json({ error: "forbidden" });
+      return;
+    }
     next();
   };
 }

@@ -201,6 +201,26 @@ Requires a Session, for every Role.
 - `200 {"user":{"id","username","role"}}`
 - `401 {"error":"unauthorized"}` without a valid Session.
 
+### `POST /users`
+
+Admin only. Body (JSON, at most 10 KB): `{ "username", "password", "role" }`.
+`role` is `admin`, `manager` or `viewer`. The username is stored in lower case.
+
+- `201` with the Account: `{"id","username","role","isActive","createdAt","updatedAt"}`.
+  Times are milliseconds since the Unix epoch. The password hash is never shown.
+- `400 {"error":"invalid_request"}` for an invalid body, an unknown Role or a
+  username or password that breaks the rules.
+- `409 {"error":"username_taken"}` if the username exists in any letter case.
+- `401` without a Session. `403 {"error":"forbidden"}` for `manager` and `viewer`.
+- `413` and `415` as for `POST /auth/login`.
+
+### `GET /users` and `GET /users/:id`
+
+Admin only. `GET /users` returns `200` with an array of all Accounts, in id
+order, with no pagination. `GET /users/:id` returns `200` with one Account, or
+`404 {"error":"not_found"}` for an id that does not exist or is not a whole
+number. `401` and `403` as for `POST /users`.
+
 Unknown routes return `404 {"error":"not_found"}`. Unhandled errors return
 `500 {"error":"internal_error"}`.
 
