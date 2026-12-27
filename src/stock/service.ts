@@ -1,5 +1,6 @@
-import { eq } from "drizzle-orm";
+import { count, desc, eq } from "drizzle-orm";
 import type { Db } from "../db/client.js";
+import { parseId } from "../http/ids.js";
 import { products, stockMovements, users } from "../db/schema.js";
 
 export const QUANTITY_MAX = 1_000_000_000;
@@ -106,4 +107,74 @@ export function recordMovement(
     },
     { behavior: "immediate" },
   );
+}
+
+export const HISTORY_LIMIT_DEFAULT = 50;
+export const HISTORY_LIMIT_MAX = 200;
+
+function wholeNumber(raw: unknown, fallback: number): number | undefined {
+  if (raw === undefined) return fallback;
+  // A repeated query value is an array, not a string.
+  return typeof raw === "string" ? parseId(raw) : undefined;
+}
+
+/**
+ * Checks the `limit` and `offset` query values. Returns `undefined` when one is
+ * not a whole number in range, or is given more than once.
+ */
+export function parsePaging(query: {
+  limit?: unknown;
+  offset?: unknown;
+}): { limit: number; offset: number } | undefined {
+  const limit = wholeNumber(query.limit, HISTORY_LIMIT_DEFAULT);
+  const offset = wholeNumber(query.offset, 0);
+  if (limit === undefined || offset === undefined) return undefined;
+  if (limit < 1 || limit > HISTORY_LIMIT_MAX) return undefined;
+  return { limit, offset };
+}
+
+/**
+ * One page of the Movement history of a Product, newest first, and the number
+ * of all its movements. Returns `undefined` for an unknown Product.
+ */
+export function listMovements(
+  db: Db,
+  productId: number,
+  paging: { limit: number; offset: number },
+): { items: MovementView[]; total: number } | undefined {
+  return db.transaction((tx) => {
+    if (!tx.select({ id: products.id }).from(products).where(eq(products.id, productId)).get()) {
+      return undefined;
+    }
+    const rows = tx
+      .select({
+        id: stockMovements.id,
+        productId: stockMovements.productId,
+        kind: stockMovements.kind,
+        quantity: stockMovements.quantity,
+        note: stockMovements.note,
+        recorderId: users.id,
+        recorderName: users.username,
+        createdAt: stockMovements.createdAt,
+      })
+      .from(stockMovements)
+      .innerJoin(users, eq(users.id, stockMovements.recordedBy))
+      .where(eq(stockMovements.productId, productId))
+      .orderBy(desc(stockMovements.id))
+      .limit(paging.limit)
+      .offset(paging.offset)
+      .all();
+    const total = tx
+      .select({ value: count() })
+      .from(stockMovements)
+      .where(eq(stockMovements.productId, productId))
+      .get()!.value;
+    return {
+      items: rows.map(({ recorderId, recorderName, ...row }) => ({
+        ...row,
+        recordedBy: { id: recorderId, username: recorderName },
+      })),
+      total,
+    };
+  });
 }

@@ -2,8 +2,15 @@ import { Router, type RequestHandler } from "express";
 import { requireRole } from "../auth/middleware.js";
 import type { Db } from "../db/client.js";
 import { jsonBody } from "../http/json-body.js";
+import { parseId } from "../http/ids.js";
 import { createProduct, getProduct, listProducts, parseNewProduct } from "../products/service.js";
-import { parseMovementBody, recordMovement, type MovementKind } from "../stock/service.js";
+import {
+  listMovements,
+  parseMovementBody,
+  parsePaging,
+  recordMovement,
+  type MovementKind,
+} from "../stock/service.js";
 
 export interface ProductsOptions {
   clock: () => number;
@@ -30,9 +37,8 @@ function createHandlers(db: Db, options: ProductsOptions): RequestHandler[] {
 /** `POST /products/:id/receipts` and `/write-offs`. Admin and Manager. */
 function movementHandlers(db: Db, options: ProductsOptions, kind: MovementKind): RequestHandler[] {
   const handler: RequestHandler = (req, res) => {
-    const raw = String(req.params.id);
-    const id = /^\d+$/.test(raw) ? Number(raw) : NaN;
-    if (!Number.isSafeInteger(id)) {
+    const id = parseId(req.params.id);
+    if (id === undefined) {
       res.status(404).json({ error: "not_found" });
       return;
     }
@@ -71,14 +77,32 @@ export function productsRouter(db: Db, options: ProductsOptions): Router {
   });
 
   router.get("/products/:id", (req, res) => {
-    const raw = String(req.params.id);
-    const id = /^\d+$/.test(raw) ? Number(raw) : NaN;
-    const product = Number.isSafeInteger(id) ? getProduct(db, id) : undefined;
+    const id = parseId(req.params.id);
+    const product = id === undefined ? undefined : getProduct(db, id);
     if (!product) {
       res.status(404).json({ error: "not_found" });
       return;
     }
     res.status(200).json(product);
+  });
+
+  router.get("/products/:id/movements", (req, res) => {
+    const id = parseId(req.params.id);
+    if (id === undefined) {
+      res.status(404).json({ error: "not_found" });
+      return;
+    }
+    const paging = parsePaging(req.query);
+    if (!paging) {
+      res.status(400).json({ error: "invalid_request" });
+      return;
+    }
+    const history = listMovements(db, id, paging);
+    if (!history) {
+      res.status(404).json({ error: "not_found" });
+      return;
+    }
+    res.status(200).json(history);
   });
 
   return router;
