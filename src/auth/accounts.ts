@@ -60,6 +60,44 @@ export async function createAdmin(
 
 
 
+/**
+ * Sets a new password for an existing Account with the Role `admin` and deletes
+ * all its Sessions in one transaction. It does not reactivate a Deactivated
+ * Account. Throws `AccountRuleError` for an unknown username, an Account that is
+ * not an Admin, or a password that breaks the rules. The messages never contain
+ * the password.
+ */
+export async function resetAdminPassword(
+  db: Db,
+  username: string,
+  password: string,
+  options: CreateAdminOptions = {},
+): Promise<{ id: number; username: string }> {
+  const name = username.toLowerCase();
+  const pass = validatePassword(password, name);
+  if (!pass.ok) throw new AccountRuleError(pass.message);
+
+  // Hashing is asynchronous, so it runs before the synchronous transaction.
+  const passwordHash = await hashPassword(pass.value, options.hashing);
+  const now = (options.clock ?? Date.now)();
+
+  return db.transaction(
+    (tx) => {
+      // The Role is checked by the same statement that writes, so it cannot change in between.
+      const row = tx
+        .update(users)
+        .set({ passwordHash, updatedAt: now })
+        .where(and(eq(users.username, name), eq(users.role, "admin")))
+        .returning({ id: users.id, username: users.username })
+        .get();
+      if (!row) throw new AccountRuleError("no Account with the Role admin has this username");
+      deleteSessionsOfUser(tx, row.id);
+      return row;
+    },
+    { behavior: "immediate" },
+  );
+}
+
 /** An Account as the API shows it. It never carries the password hash. */
 export interface AccountView {
   id: number;
