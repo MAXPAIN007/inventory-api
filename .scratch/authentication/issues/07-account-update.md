@@ -4,7 +4,7 @@
 
 **Blocked by:** 06 (Role checks and Account creation)
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] `PATCH /users/:id` takes `role` and/or `isActive`, at least one, and returns `200` with the updated Account and a new `updatedAt`. Anything else returns `400` with `invalid_request`. An unknown or non-numeric id returns `404`.
 - [ ] Only `admin` may call it. `manager` and `viewer` get `403`, anonymous callers get `401`.

@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { Router, type RequestHandler } from "express";
-import { accountColumns, insertAccount, toAccountView } from "../auth/accounts.js";
+import { accountColumns, insertAccount, toAccountView, updateAccount } from "../auth/accounts.js";
 import { PASSWORD_MAX, USERNAME_MAX, validatePassword, validateUsername } from "../auth/credentials.js";
 import { requireRole } from "../auth/middleware.js";
 import { hashPassword, type ScryptParams } from "../auth/passwords.js";
@@ -32,6 +32,51 @@ function parseNewAccount(
   return { username: name.value, password: pass.value, role: role as Role };
 }
 
+function parsePatch(body: unknown): { role?: Role; isActive?: boolean } | undefined {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) return undefined;
+  const record = body as Record<string, unknown>;
+  if (Object.keys(record).some((key) => key !== "role" && key !== "isActive")) return undefined;
+  const patch: { role?: Role; isActive?: boolean } = {};
+  if ("role" in record) {
+    if (typeof record.role !== "string" || !ROLES.includes(record.role as Role)) return undefined;
+    patch.role = record.role as Role;
+  }
+  if ("isActive" in record) {
+    if (typeof record.isActive !== "boolean") return undefined;
+    patch.isActive = record.isActive;
+  }
+  return patch.role === undefined && patch.isActive === undefined ? undefined : patch;
+}
+
+/** `PATCH /users/:id`. Admin only. */
+function updateHandlers(db: Db, options: UsersOptions): RequestHandler[] {
+  const handler: RequestHandler = (req, res) => {
+    const raw = String(req.params.id);
+    const id = /^\d+$/.test(raw) ? Number(raw) : NaN;
+    if (!Number.isSafeInteger(id)) {
+      res.status(404).json({ error: "not_found" });
+      return;
+    }
+    const patch = parsePatch(req.body);
+    if (!patch) {
+      res.status(400).json({ error: "invalid_request" });
+      return;
+    }
+    if (req.auth?.user.id === id) {
+      res.status(403).json({ error: "cannot_modify_self" });
+      return;
+    }
+    const result = updateAccount(db, id, patch, options.clock());
+    if (!result.ok) {
+      if (result.reason === "not_found") res.status(404).json({ error: "not_found" });
+      else res.status(409).json({ error: "last_admin" });
+      return;
+    }
+    res.status(200).json(result.account);
+  };
+  return [requireRole("admin"), ...jsonBody, handler] as RequestHandler[];
+}
+
 /** `POST /users`. Admin only. */
 function createHandlers(db: Db, options: UsersOptions): RequestHandler[] {
   const handler: RequestHandler = async (req, res) => {
@@ -61,6 +106,8 @@ export function usersRouter(db: Db, options: UsersOptions): Router {
   const router = Router();
 
   router.post("/users", ...createHandlers(db, options));
+
+  router.patch("/users/:id", ...updateHandlers(db, options));
 
   router.get("/users", requireRole("admin"), (_req, res) => {
     const rows = db.select(accountColumns).from(users).orderBy(users.id).all();
