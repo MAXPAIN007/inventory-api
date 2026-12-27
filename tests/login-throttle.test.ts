@@ -1,8 +1,15 @@
 import request from "supertest";
 import { describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/app.js";
-import { BLOCK_MS, createLoginThrottle } from "../src/auth/login-throttle.js";
+import {
+  BLOCK_MS,
+  createLoginThrottle,
+  MAX_FAILURES_PER_ADDRESS,
+  MAX_TRACKED_ADDRESSES,
+  MAX_TRACKED_SUBJECTS,
+} from "../src/auth/login-throttle.js";
 import type { Config } from "../src/config.js";
+import { ServerBusyError } from "../src/auth/concurrency.js";
 import { verifyPassword } from "../src/auth/passwords.js";
 import { createClock, insertAccountWithPassword, testConfig, testHashing } from "./helpers/auth.js";
 import { createTestDb } from "./helpers/db.js";
@@ -221,6 +228,146 @@ describe("POST /auth/login client address", () => {
     }
 
     expect((await login(app, "alice", PASSWORD, "10.9.9.9, 203.0.113.7")).status).toBe(429);
+  });
+});
+
+describe("POST /auth/login limit per address", () => {
+  // One client trying many usernames is never stopped by the per-username limit.
+  async function failManyUsernames(app: App, count: number, forwardedFor?: string) {
+    for (let i = 0; i < count; i++) {
+      const res = await login(app, `guess${i}`, "wrong password here", forwardedFor);
+      expect(res.status).toBe(401);
+    }
+  }
+
+  it("blocks an address after 30 failures with different usernames", async () => {
+    const { app } = setup();
+    await failManyUsernames(app, MAX_FAILURES_PER_ADDRESS);
+
+    const res = await login(app, "one-more-name", "wrong password here");
+
+    expect(res.status).toBe(429);
+    expect(res.body).toEqual({ error: "too_many_attempts" });
+    expect(res.headers["retry-after"]).toBe("900");
+  });
+
+  it("also refuses a correct password from a blocked address", async () => {
+    const { app, db } = setup();
+    await insertAccountWithPassword(db, PASSWORD);
+    await failManyUsernames(app, MAX_FAILURES_PER_ADDRESS);
+
+    expect((await login(app, "alice", PASSWORD)).status).toBe(429);
+  });
+
+  it("does nothing to a client at another address", async () => {
+    const { app, db } = setup({ ...testConfig, trustProxy: 1 });
+    await insertAccountWithPassword(db, PASSWORD);
+    await failManyUsernames(app, MAX_FAILURES_PER_ADDRESS, "203.0.113.7");
+
+    expect((await login(app, "x", "wrong password here", "203.0.113.7")).status).toBe(429);
+    expect((await login(app, "alice", PASSWORD, "203.0.113.8")).status).toBe(200);
+  });
+
+  it("lifts the block after 15 minutes", async () => {
+    const { app, db, clock } = setup();
+    await insertAccountWithPassword(db, PASSWORD);
+    await failManyUsernames(app, MAX_FAILURES_PER_ADDRESS);
+    clock.now += BLOCK_MS - 1;
+    expect((await login(app, "alice", PASSWORD)).status).toBe(429);
+    clock.now += 1;
+    expect((await login(app, "alice", PASSWORD)).status).toBe(200);
+  });
+
+  it("does not let a successful sign-in clear the failures of the address", async () => {
+    const { app, db } = setup();
+    await insertAccountWithPassword(db, PASSWORD);
+    await failManyUsernames(app, MAX_FAILURES_PER_ADDRESS - 1);
+    // The client signs in to an Account of its own. That must not reset the count.
+    expect((await login(app, "alice", PASSWORD)).status).toBe(200);
+
+    expect((await login(app, "guess-last", "wrong password here")).status).toBe(401);
+    expect((await login(app, "guess-after", "wrong password here")).status).toBe(429);
+  });
+
+  it("does not count attempts that a blocked username already refuses", async () => {
+    const { app, db } = setup();
+    await insertAccountWithPassword(db, PASSWORD, { username: "alice" });
+    await insertAccountWithPassword(db, PASSWORD, { username: "bob" });
+    await fail(app, "alice", 5);
+    for (let i = 0; i < MAX_FAILURES_PER_ADDRESS + 10; i++) {
+      expect((await login(app, "alice", "wrong password here")).status).toBe(429);
+    }
+
+    // The office address is not blocked because one Employee is.
+    expect((await login(app, "bob", PASSWORD)).status).toBe(200);
+  });
+
+  it("keeps the per-username limit as it was", async () => {
+    const { app } = setup();
+    await fail(app, "alice", 5);
+    expect((await login(app, "alice", "wrong password here")).status).toBe(429);
+    expect((await login(app, "someone-else", "wrong password here")).status).toBe(401);
+  });
+
+  it("holds both tables at their cap under a flood of new usernames and addresses", () => {
+    const throttle = createLoginThrottle(createClock());
+    // More distinct usernames and addresses than either table can hold.
+    for (let i = 0; i < MAX_TRACKED_SUBJECTS + 2_000; i++) {
+      throttle.begin(`name${i}`, `10.${(i >> 16) & 255}.${(i >> 8) & 255}.${i & 255}`);
+    }
+    expect(throttle.size()).toBe(MAX_TRACKED_SUBJECTS);
+    expect(throttle.addressSize()).toBe(MAX_TRACKED_ADDRESSES);
+  });
+});
+
+describe("POST /auth/login when the server is busy", () => {
+  // A 503 means the password was never checked, so it must not count as a failure.
+  it("does not count a request refused with 503 against the username", async () => {
+    const { app, db } = setup();
+    await insertAccountWithPassword(db, PASSWORD);
+    vi.mocked(verifyPassword).mockRejectedValue(new ServerBusyError());
+    for (let i = 0; i < 8; i++) {
+      const res = await login(app, "alice", PASSWORD);
+      expect(res.status).toBe(503);
+      expect(res.headers["retry-after"]).toBe("1");
+      expect(res.body).toEqual({ error: "service_busy" });
+    }
+    vi.mocked(verifyPassword).mockReset();
+    vi.mocked(verifyPassword).mockImplementation((await vi.importActual<typeof import("../src/auth/passwords.js")>("../src/auth/passwords.js")).verifyPassword);
+
+    expect((await login(app, "alice", PASSWORD)).status).toBe(200);
+  });
+
+  it("does not count a request refused with 503 against the address", async () => {
+    const { app, db } = setup();
+    await insertAccountWithPassword(db, PASSWORD);
+    vi.mocked(verifyPassword).mockRejectedValue(new ServerBusyError());
+    for (let i = 0; i < MAX_FAILURES_PER_ADDRESS + 5; i++) {
+      expect((await login(app, `guess${i}`, PASSWORD)).status).toBe(503);
+    }
+    vi.mocked(verifyPassword).mockReset();
+    vi.mocked(verifyPassword).mockImplementation((await vi.importActual<typeof import("../src/auth/passwords.js")>("../src/auth/passwords.js")).verifyPassword);
+
+    expect((await login(app, "alice", PASSWORD)).status).toBe(200);
+  });
+});
+
+describe("login throttle module: refund", () => {
+  it("takes back one attempt from the username and from the address", () => {
+    const throttle = createLoginThrottle(createClock());
+    for (let i = 0; i < 4; i++) throttle.begin("alice", "1.1.1.1");
+    throttle.refund("alice", "1.1.1.1");
+    // 3 counted: two more are processed, the sixth overall is the first refused.
+    expect(throttle.begin("alice", "1.1.1.1").allowed).toBe(true);
+    expect(throttle.begin("alice", "1.1.1.1").allowed).toBe(true);
+    expect(throttle.begin("alice", "1.1.1.1").allowed).toBe(false);
+  });
+
+  it("is a no-op for a pair that was never counted", () => {
+    const throttle = createLoginThrottle(createClock());
+    throttle.refund("nobody", "9.9.9.9");
+    expect(throttle.size()).toBe(0);
+    expect(throttle.addressSize()).toBe(0);
   });
 });
 

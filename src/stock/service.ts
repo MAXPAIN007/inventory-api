@@ -1,6 +1,8 @@
 import { asc, count, desc, eq } from "drizzle-orm";
 import type { Db } from "../db/client.js";
 import { parseId } from "../http/ids.js";
+import { asRecord } from "../http/body.js";
+import { isStorableText } from "../http/text.js";
 import { products, stockMovements, users } from "../db/schema.js";
 
 export const QUANTITY_MAX = 1_000_000_000;
@@ -36,14 +38,15 @@ export interface RecordMovementHooks {
 export function parseMovementBody(
   body: unknown,
 ): { quantity: number; note: string | null } | undefined {
-  if (typeof body !== "object" || body === null || Array.isArray(body)) return undefined;
-  const record = body as Record<string, unknown>;
-  if (Object.keys(record).some((key) => key !== "quantity" && key !== "note")) return undefined;
+  const record = asRecord(body, ["quantity", "note"]);
+  if (!record) return undefined;
   const { quantity, note } = record;
   if (typeof quantity !== "number" || !Number.isSafeInteger(quantity)) return undefined;
   if (quantity < 1 || quantity > QUANTITY_MAX) return undefined;
   if (note === undefined) return { quantity, note: null };
-  if (typeof note !== "string" || [...note].length > NOTE_MAX) return undefined;
+  if (typeof note !== "string" || !isStorableText(note) || [...note].length > NOTE_MAX) {
+    return undefined;
+  }
   return { quantity, note: note === "" ? null : note };
 }
 

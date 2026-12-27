@@ -1,39 +1,18 @@
 import { eq } from "drizzle-orm";
 import request from "supertest";
 import { describe, expect, it, vi } from "vitest";
-import { createApp } from "../src/app.js";
 import { products, stockMovements } from "../src/db/schema.js";
-import {
-  createClock,
-  insertAccount,
-  insertSession,
-  NOW,
-  testConfig,
-  testHashing,
-} from "./helpers/auth.js";
-import { createTestDb } from "./helpers/db.js";
-
-type R = "admin" | "manager" | "viewer";
+import { NOW } from "./helpers/auth.js";
+import { createTestApp, insertProduct } from "./helpers/app.js";
 
 function setup() {
-  const db = createTestDb();
-  const clock = createClock();
-  const app = createApp(db, { config: testConfig, clock, hashing: testHashing });
-  const accounts: Record<string, number> = {};
-  const cookieFor = (role: R) => {
-    accounts[role] ??= insertAccount(db, { username: role, role });
-    return `sid=${insertSession(db, accounts[role])}`;
-  };
-  const productId = db
-    .insert(products)
-    .values({ sku: "a-1", name: "n", unit: "pcs", createdAt: NOW, updatedAt: NOW })
-    .returning({ id: products.id })
-    .get().id;
-  const stockOf = () => db.select().from(products).where(eq(products.id, productId)).get()!.quantity;
-  const movements = () => db.select().from(stockMovements).all();
+  const ctx = createTestApp();
+  const productId = insertProduct(ctx.db);
+  const stockOf = () => ctx.db.select().from(products).where(eq(products.id, productId)).get()!.quantity;
+  const movements = () => ctx.db.select().from(stockMovements).all();
   const receipt = (cookie: string, body: unknown, id: number | string = productId) =>
-    request(app).post(`/products/${id}/receipts`).set("Cookie", cookie).send(body as never);
-  return { db, clock, app, cookieFor, accounts, productId, stockOf, movements, receipt };
+    request(ctx.app).post(`/products/${id}/receipts`).set("Cookie", cookie).send(body as never);
+  return { ...ctx, productId, stockOf, movements, receipt };
 }
 
 describe("access control of POST /products/:id/receipts", () => {

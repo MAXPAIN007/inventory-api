@@ -1,4 +1,5 @@
 import { randomBytes, scrypt, scryptSync, timingSafeEqual } from "node:crypto";
+import { createConcurrencyLimiter, ServerBusyError } from "./concurrency.js";
 
 export interface ScryptParams {
   N: number;
@@ -14,16 +15,36 @@ const SALT_LENGTH = 16;
 // Node's default of 32 MiB is too small for N = 2^17 (it needs 128 MiB).
 const MAX_MEMORY = 256 * 1024 * 1024;
 
+/**
+ * At most this many scrypt operations run at once. One production operation
+ * needs about 128 MiB, so the limit bounds the memory of hashing to about
+ * 256 MiB. It also leaves threads of the libuv pool (4 by default) free for
+ * file and network work.
+ */
+export const MAX_CONCURRENT_SCRYPT = 2;
+/**
+ * At most this many operations wait for a free slot. A production operation
+ * takes a few hundred milliseconds, so a full queue is about half a minute of
+ * work. More requests than that get `503`, and memory held by waiting requests
+ * stays small.
+ */
+export const MAX_QUEUED_SCRYPT = 64;
+
+const scryptSlots = createConcurrencyLimiter(MAX_CONCURRENT_SCRYPT, MAX_QUEUED_SCRYPT);
+
 function derive(password: string, salt: Buffer, params: ScryptParams): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
-    scrypt(
-      password,
-      salt,
-      KEY_LENGTH,
-      { N: params.N, r: params.r, p: params.p, maxmem: MAX_MEMORY },
-      (err, key) => (err ? reject(err) : resolve(key)),
-    );
-  });
+  return scryptSlots.run(
+    () =>
+      new Promise((resolve, reject) => {
+        scrypt(
+          password,
+          salt,
+          KEY_LENGTH,
+          { N: params.N, r: params.r, p: params.p, maxmem: MAX_MEMORY },
+          (err, key) => (err ? reject(err) : resolve(key)),
+        );
+      }),
+  );
 }
 
 /** Returns `scrypt$N$r$p$salt$hash`. Salt and hash are base64url. */
@@ -62,7 +83,9 @@ export async function verifyPassword(password: string, stored: string): Promise<
   let actual: Buffer;
   try {
     actual = await derive(password, salt, { N, r, p });
-  } catch {
+  } catch (err) {
+    // A full queue is not a wrong password: the caller must see it.
+    if (err instanceof ServerBusyError) throw err;
     return false; // invalid parameters
   }
   return actual.length === expected.length && timingSafeEqual(actual, expected);

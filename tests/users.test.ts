@@ -1,28 +1,15 @@
 import request from "supertest";
 import { describe, expect, it } from "vitest";
-import { createApp } from "../src/app.js";
 import { requireRole } from "../src/auth/middleware.js";
 import { users } from "../src/db/schema.js";
-import {
-  createClock,
-  insertAccount,
-  insertSession,
-  NOW,
-  testConfig,
-  testHashing,
-} from "./helpers/auth.js";
-import { createTestDb } from "./helpers/db.js";
+import { insertAccount, NOW } from "./helpers/auth.js";
+import { createTestApp } from "./helpers/app.js";
 import express from "express";
 
 const PASSWORD = "correct horse battery";
 
 function setup() {
-  const db = createTestDb();
-  const clock = createClock();
-  const app = createApp(db, { config: testConfig, clock, hashing: testHashing });
-  const cookieFor = (role: "admin" | "manager" | "viewer", username = role) =>
-    `sid=${insertSession(db, insertAccount(db, { username, role }))}`;
-  return { db, clock, app, cookieFor };
+  return createTestApp();
 }
 
 const valid = { username: "bob", password: PASSWORD, role: "manager" };

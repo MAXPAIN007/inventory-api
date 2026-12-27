@@ -2,6 +2,7 @@ import { eq } from "drizzle-orm";
 import request from "supertest";
 import { describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/app.js";
+import { verifyPassword } from "../src/auth/passwords.js";
 import { sessions, users } from "../src/db/schema.js";
 import {
   createClock,
@@ -14,6 +15,22 @@ import {
   testHashing,
 } from "./helpers/auth.js";
 import { createTestDb } from "./helpers/db.js";
+
+// Passes every call through, and notes when the new password has been hashed.
+// The handler reads the clock right after that, just before it writes.
+const marks = vi.hoisted(() => ({ hashed: false }));
+vi.mock("../src/auth/passwords.js", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../src/auth/passwords.js")>();
+  return {
+    ...original,
+    verifyPassword: vi.fn(original.verifyPassword),
+    hashPassword: async (...args: Parameters<typeof original.hashPassword>) => {
+      const hash = await original.hashPassword(...args);
+      marks.hashed = true;
+      return hash;
+    },
+  };
+});
 
 const PASSWORD = "correct horse battery";
 const NEW_PASSWORD = "a brand new passphrase";
@@ -42,6 +59,20 @@ function setup(config: Partial<typeof testConfig> = {}) {
 }
 
 type App = ReturnType<typeof setup>["app"];
+
+/**
+ * Runs `action` once, at the first clock read after the new password has been
+ * hashed: the moment between the checks and the write. It does not depend on
+ * how many times earlier code reads the clock.
+ */
+function onceNewPasswordIsHashed(hooks: { onClock?: () => void }, action: () => void): void {
+  marks.hashed = false;
+  hooks.onClock = () => {
+    if (!marks.hashed) return;
+    hooks.onClock = undefined;
+    action();
+  };
+}
 
 function login(app: App, username = "alice", password = PASSWORD) {
   return request(app).post("/auth/login").send({ username, password });
@@ -245,13 +276,9 @@ describe("PUT /auth/password: the write is guarded", () => {
     await insertAccountWithPassword(db, PASSWORD);
     const token = sidOf(await login(app));
     const other = insertSession(db, 1);
-    // The clock is read once by `authenticate`, then once more right before the write.
-    let reads = 0;
-    hooks.onClock = () => {
-      if (++reads === 2) {
-        db.update(users).set({ passwordHash: "scrypt$changed" }).where(eq(users.id, 1)).run();
-      }
-    };
+    onceNewPasswordIsHashed(hooks, () => {
+      db.update(users).set({ passwordHash: "scrypt$changed" }).where(eq(users.id, 1)).run();
+    });
 
     const res = await change(app, `sid=${token}`);
 
@@ -269,10 +296,9 @@ describe("PUT /auth/password: the write is guarded", () => {
     await insertAccountWithPassword(db, PASSWORD);
     const token = sidOf(await login(app));
     const before = db.select().from(users).get();
-    let reads = 0;
-    hooks.onClock = () => {
-      if (++reads === 2) db.update(users).set({ isActive: 0 }).where(eq(users.id, 1)).run();
-    };
+    onceNewPasswordIsHashed(hooks, () => {
+      db.update(users).set({ isActive: 0 }).where(eq(users.id, 1)).run();
+    });
 
     const res = await change(app, `sid=${token}`);
 
@@ -284,16 +310,12 @@ describe("PUT /auth/password: the write is guarded", () => {
   });
 
   describe("when the Session of the request ends after the check", () => {
-    // The clock is read once by `authenticate`, then once more right before the write.
     async function arrangeRace(interfere: (ctx: ReturnType<typeof setup>, token: string) => void) {
       const ctx = setup();
       await insertAccountWithPassword(ctx.db, PASSWORD);
       const token = sidOf(await login(ctx.app));
       const before = ctx.db.select().from(users).get();
-      let reads = 0;
-      ctx.hooks.onClock = () => {
-        if (++reads === 2) interfere(ctx, token);
-      };
+      onceNewPasswordIsHashed(ctx.hooks, () => interfere(ctx, token));
       const res = await change(ctx.app, `sid=${token}`);
       return { ...ctx, token, before, res };
     }
@@ -381,5 +403,48 @@ describe("PUT /auth/password: secrets stay out of logs and responses", () => {
     expect(logged).not.toContain("scrypt$");
     expect(logged).not.toContain(token);
     expect(JSON.stringify(bad.body)).not.toMatch(/scrypt|wrong wrong|passphrase/);
+  });
+});
+
+// The body is validated first (structure and values), then the current password
+// is checked. A body that breaks the rules is a 400 whatever the current
+// password is, and it never reaches the password check.
+describe("PUT /auth/password: order of the checks", () => {
+  async function arrange() {
+    const ctx = setup();
+    await insertAccountWithPassword(ctx.db, PASSWORD);
+    const cookie = `sid=${sidOf(await login(ctx.app))}`;
+    const hashBefore = ctx.db.select().from(users).get()!.passwordHash;
+    return { ...ctx, cookie, hashBefore };
+  }
+
+  it("answers 400, not 403, for a wrong current password with a new password that breaks the rules", async () => {
+    const { app, cookie, db, hashBefore } = await arrange();
+    const res = await change(app, cookie, { currentPassword: "wrong current password", newPassword: "short" });
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ error: "invalid_request" });
+    expect(db.select().from(users).get()!.passwordHash).toBe(hashBefore);
+  });
+
+  it("answers 400 for a correct current password with a new password that breaks the rules", async () => {
+    const { app, cookie, db, hashBefore } = await arrange();
+    const res = await change(app, cookie, { currentPassword: PASSWORD, newPassword: "short" });
+    expect(res.status).toBe(400);
+    expect(db.select().from(users).get()!.passwordHash).toBe(hashBefore);
+  });
+
+  it("does not check the current password for an invalid body", async () => {
+    const { app, cookie } = await arrange();
+    const check = vi.mocked(verifyPassword);
+    const before = check.mock.calls.length;
+    await change(app, cookie, { currentPassword: "wrong current password", newPassword: "short" });
+    expect(check.mock.calls.length).toBe(before);
+  });
+
+  it("answers 403 for a wrong current password with a valid new password", async () => {
+    const { app, cookie } = await arrange();
+    const res = await change(app, cookie, { currentPassword: "wrong current password", newPassword: NEW_PASSWORD });
+    expect(res.status).toBe(403);
+    expect(res.body).toEqual({ error: "invalid_current_password" });
   });
 });

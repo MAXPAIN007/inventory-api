@@ -95,7 +95,12 @@ describe("recordMovement (receipt)", () => {
     expect(movements()).toHaveLength(0);
   });
 
-  it("rolls back the movement when the Stock level update fails", () => {
+  // The update runs before the insert, so when it fails no movement was ever
+  // written. This test shows that a failed update leaves nothing behind. It does
+  // not prove the transaction: that is done by "rolls back the Stock level when
+  // the movement insert fails" (Receipt and Write-off), where the quantity is
+  // already changed when the insert fails and must come back.
+  it("stores no movement and keeps the Stock level when the Stock level update fails", () => {
     const { db, accountId, productId, stockOf, movements } = setup(10);
     db.$client.exec(
       "CREATE TRIGGER fail_update BEFORE UPDATE OF quantity ON products BEGIN SELECT RAISE(ABORT, 'forced failure'); END",

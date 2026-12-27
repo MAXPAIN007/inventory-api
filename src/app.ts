@@ -3,9 +3,11 @@ import express, {
   type Express,
   type RequestHandler,
 } from "express";
+import { createThrottles } from "./auth/login-throttle.js";
 import { authenticate } from "./auth/middleware.js";
 import type { Config } from "./config.js";
 import type { Db } from "./db/client.js";
+import { isBusyError } from "./http/busy.js";
 import type { ScryptParams } from "./auth/passwords.js";
 import { authRouter, loginHandlers } from "./routes/auth.js";
 import { healthRouter } from "./routes/health.js";
@@ -24,11 +26,18 @@ export const errorHandler: ErrorRequestHandler = (err, _req, res, next) => {
     next(err);
     return;
   }
+  const message = err instanceof Error ? err.message : "unknown error";
+  // A lock held by another connection, or a full hashing queue, is temporary:
+  // the request changed nothing and the client may repeat it. Every other
+  // database error stays a 500.
+  if (isBusyError(err)) {
+    console.error("service busy:", message);
+    res.set("Retry-After", "1");
+    res.status(503).json({ error: "service_busy" });
+    return;
+  }
   // Log only the message: no stack trace, and nothing internal goes to the client.
-  console.error(
-    "unhandled error:",
-    err instanceof Error ? err.message : "unknown error",
-  );
+  console.error("unhandled error:", message);
   res.status(500).json({ error: "internal_error" });
 };
 
@@ -52,11 +61,13 @@ export function createApp(db: Db, options: AppOptions): Express {
 
   // Public routes. Name each one here, before `authenticate`.
   app.use(healthRouter(db));
-  app.post("/auth/login", ...loginHandlers(db, options));
+  // Counters of failed attempts live as long as the application.
+  const authOptions = { ...options, throttles: createThrottles(options.clock) };
+  app.post("/auth/login", ...loginHandlers(db, authOptions));
 
   // Everything mounted below this line requires a valid Session.
   app.use(authenticate(db, options.clock));
-  app.use(authRouter(db, options));
+  app.use(authRouter(db, authOptions));
   app.use(usersRouter(db, options));
   app.use(productsRouter(db, options));
   app.use(stockRouter(db));
