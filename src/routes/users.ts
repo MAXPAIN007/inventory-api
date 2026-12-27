@@ -14,6 +14,7 @@ import type { Role } from "../auth/sessions.js";
 import type { Db } from "../db/client.js";
 import { users } from "../db/schema.js";
 import { jsonBody } from "../http/json-body.js";
+import { parseId } from "../http/ids.js";
 
 const ROLES: readonly Role[] = ["admin", "manager", "viewer"];
 
@@ -57,9 +58,8 @@ function parsePatch(body: unknown): { role?: Role; isActive?: boolean } | undefi
 /** `PATCH /users/:id`. Admin only. */
 function updateHandlers(db: Db, options: UsersOptions): RequestHandler[] {
   const handler: RequestHandler = (req, res) => {
-    const raw = String(req.params.id);
-    const id = /^\d+$/.test(raw) ? Number(raw) : NaN;
-    if (!Number.isSafeInteger(id)) {
+    const id = parseId(req.params.id);
+    if (id === undefined) {
       res.status(404).json({ error: "not_found" });
       return;
     }
@@ -86,12 +86,12 @@ function updateHandlers(db: Db, options: UsersOptions): RequestHandler[] {
 /** `PUT /users/:id/password`. Admin only. */
 function resetPasswordHandlers(db: Db, options: UsersOptions): RequestHandler[] {
   const handler: RequestHandler = async (req, res) => {
-    const raw = String(req.params.id);
-    const id = /^\d+$/.test(raw) ? Number(raw) : NaN;
-    const target = Number.isSafeInteger(id)
-      ? db.select({ username: users.username }).from(users).where(eq(users.id, id)).get()
-      : undefined;
-    if (!target) {
+    const id = parseId(req.params.id);
+    const target =
+      id === undefined
+        ? undefined
+        : db.select({ username: users.username }).from(users).where(eq(users.id, id)).get();
+    if (id === undefined || !target) {
       res.status(404).json({ error: "not_found" });
       return;
     }
@@ -163,11 +163,11 @@ export function usersRouter(db: Db, options: UsersOptions): Router {
   });
 
   router.get("/users/:id", requireRole("admin"), (req, res) => {
-    const raw = String(req.params.id);
-    const id = /^\d+$/.test(raw) ? Number(raw) : NaN;
-    const row = Number.isSafeInteger(id)
-      ? db.select(accountColumns).from(users).where(eq(users.id, id)).get()
-      : undefined;
+    const id = parseId(req.params.id);
+    const row =
+      id === undefined
+        ? undefined
+        : db.select(accountColumns).from(users).where(eq(users.id, id)).get();
     if (!row) {
       res.status(404).json({ error: "not_found" });
       return;
