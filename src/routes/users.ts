@@ -1,6 +1,12 @@
 import { eq } from "drizzle-orm";
 import { Router, type RequestHandler } from "express";
-import { accountColumns, insertAccount, toAccountView, updateAccount } from "../auth/accounts.js";
+import {
+  accountColumns,
+  insertAccount,
+  resetPassword,
+  toAccountView,
+  updateAccount,
+} from "../auth/accounts.js";
 import { PASSWORD_MAX, USERNAME_MAX, validatePassword, validateUsername } from "../auth/credentials.js";
 import { requireRole } from "../auth/middleware.js";
 import { hashPassword, type ScryptParams } from "../auth/passwords.js";
@@ -77,6 +83,46 @@ function updateHandlers(db: Db, options: UsersOptions): RequestHandler[] {
   return [requireRole("admin"), ...jsonBody, handler] as RequestHandler[];
 }
 
+/** `PUT /users/:id/password`. Admin only. */
+function resetPasswordHandlers(db: Db, options: UsersOptions): RequestHandler[] {
+  const handler: RequestHandler = async (req, res) => {
+    const raw = String(req.params.id);
+    const id = /^\d+$/.test(raw) ? Number(raw) : NaN;
+    const target = Number.isSafeInteger(id)
+      ? db.select({ username: users.username }).from(users).where(eq(users.id, id)).get()
+      : undefined;
+    if (!target) {
+      res.status(404).json({ error: "not_found" });
+      return;
+    }
+    if (req.auth?.user.id === id) {
+      res.status(403).json({ error: "cannot_modify_self" });
+      return;
+    }
+    const newPassword =
+      typeof req.body === "object" && req.body !== null
+        ? (req.body as Record<string, unknown>).newPassword
+        : undefined;
+    // Cheap bound first, so oversize input is never hashed.
+    const rules =
+      typeof newPassword === "string" && [...newPassword].length <= PASSWORD_MAX
+        ? validatePassword(newPassword, target.username)
+        : undefined;
+    if (!rules?.ok) {
+      res.status(400).json({ error: "invalid_request" });
+      return;
+    }
+    // Hashing is asynchronous, so it runs before the synchronous transaction.
+    const passwordHash = await hashPassword(rules.value, options.hashing);
+    if (!resetPassword(db, id, passwordHash, options.clock())) {
+      res.status(404).json({ error: "not_found" });
+      return;
+    }
+    res.status(204).end();
+  };
+  return [requireRole("admin"), ...jsonBody, handler] as RequestHandler[];
+}
+
 /** `POST /users`. Admin only. */
 function createHandlers(db: Db, options: UsersOptions): RequestHandler[] {
   const handler: RequestHandler = async (req, res) => {
@@ -108,6 +154,8 @@ export function usersRouter(db: Db, options: UsersOptions): Router {
   router.post("/users", ...createHandlers(db, options));
 
   router.patch("/users/:id", ...updateHandlers(db, options));
+
+  router.put("/users/:id/password", ...resetPasswordHandlers(db, options));
 
   router.get("/users", requireRole("admin"), (_req, res) => {
     const rows = db.select(accountColumns).from(users).orderBy(users.id).all();

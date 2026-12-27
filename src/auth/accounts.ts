@@ -172,3 +172,25 @@ export function updateAccount(
     { behavior: "immediate" },
   );
 }
+
+/**
+ * Replaces the password hash of one Account and deletes all its Sessions, in
+ * one transaction. `passwordHash` must already be hashed. It does not change
+ * the Role or the active status. Returns false when the Account does not exist.
+ */
+export function resetPassword(db: Db, id: number, passwordHash: string, now: number): boolean {
+  return db.transaction(
+    (tx) => {
+      const row = tx
+        .update(users)
+        .set({ passwordHash, updatedAt: now })
+        .where(eq(users.id, id))
+        .returning({ id: users.id })
+        .get();
+      if (!row) return false;
+      deleteSessionsOfUser(tx, id);
+      return true;
+    },
+    { behavior: "immediate" },
+  );
+}
