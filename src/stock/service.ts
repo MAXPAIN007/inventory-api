@@ -5,8 +5,7 @@ import { products, stockMovements, users } from "../db/schema.js";
 export const QUANTITY_MAX = 1_000_000_000;
 export const NOTE_MAX = 500;
 
-/** Only Receipts exist so far. The Write-off ticket adds `"write_off"`. */
-export type MovementKind = "receipt";
+export type MovementKind = "receipt" | "write_off";
 
 export interface MovementView {
   id: number;
@@ -20,7 +19,13 @@ export interface MovementView {
 
 export type RecordResult =
   | { ok: true; movement: MovementView; stockLevel: number }
-  | { ok: false; reason: "not_found" | "quantity_limit_exceeded" };
+  | { ok: false; reason: "not_found" | "quantity_limit_exceeded" }
+  | { ok: false; reason: "insufficient_stock"; available: number };
+
+/** Test seam: runs after the Stock level check and before the write. */
+export interface RecordMovementHooks {
+  afterCheck?: () => void;
+}
 
 /**
  * Checks a movement request body. Returns `undefined` when a rule is broken.
@@ -55,6 +60,7 @@ export function recordMovement(
   quantity: number,
   note: string | null,
   now: number,
+  hooks: RecordMovementHooks = {},
 ): RecordResult {
   return db.transaction(
     (tx) => {
@@ -65,8 +71,12 @@ export function recordMovement(
         .get();
       if (!product) return { ok: false, reason: "not_found" };
 
-      const stockLevel = product.quantity + quantity;
+      const stockLevel = kind === "receipt" ? product.quantity + quantity : product.quantity - quantity;
       if (stockLevel > QUANTITY_MAX) return { ok: false, reason: "quantity_limit_exceeded" };
+      if (stockLevel < 0) {
+        return { ok: false, reason: "insufficient_stock", available: product.quantity };
+      }
+      hooks.afterCheck?.();
 
       tx.update(products).set({ quantity: stockLevel }).where(eq(products.id, productId)).run();
       const row = tx

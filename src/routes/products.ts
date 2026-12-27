@@ -3,7 +3,7 @@ import { requireRole } from "../auth/middleware.js";
 import type { Db } from "../db/client.js";
 import { jsonBody } from "../http/json-body.js";
 import { createProduct, getProduct, listProducts, parseNewProduct } from "../products/service.js";
-import { parseMovementBody, recordMovement } from "../stock/service.js";
+import { parseMovementBody, recordMovement, type MovementKind } from "../stock/service.js";
 
 export interface ProductsOptions {
   clock: () => number;
@@ -27,8 +27,8 @@ function createHandlers(db: Db, options: ProductsOptions): RequestHandler[] {
   return [requireRole("admin", "manager"), ...jsonBody, handler] as RequestHandler[];
 }
 
-/** `POST /products/:id/receipts`. Admin and Manager. */
-function receiptHandlers(db: Db, options: ProductsOptions): RequestHandler[] {
+/** `POST /products/:id/receipts` and `/write-offs`. Admin and Manager. */
+function movementHandlers(db: Db, options: ProductsOptions, kind: MovementKind): RequestHandler[] {
   const handler: RequestHandler = (req, res) => {
     const raw = String(req.params.id);
     const id = /^\d+$/.test(raw) ? Number(raw) : NaN;
@@ -43,10 +43,12 @@ function receiptHandlers(db: Db, options: ProductsOptions): RequestHandler[] {
     }
     // The recorder is the Account of the Session, never a value from the body.
     const accountId = req.auth!.user.id;
-    const result = recordMovement(db, id, accountId, "receipt", input.quantity, input.note, options.clock());
+    const result = recordMovement(db, id, accountId, kind, input.quantity, input.note, options.clock());
     if (!result.ok) {
       if (result.reason === "not_found") res.status(404).json({ error: "not_found" });
-      else res.status(409).json({ error: result.reason });
+      else if (result.reason === "insufficient_stock") {
+        res.status(409).json({ error: result.reason, available: result.available });
+      } else res.status(409).json({ error: result.reason });
       return;
     }
     res.status(201).json({ movement: result.movement, stockLevel: result.stockLevel });
@@ -60,7 +62,9 @@ export function productsRouter(db: Db, options: ProductsOptions): Router {
 
   router.post("/products", ...createHandlers(db, options));
 
-  router.post("/products/:id/receipts", ...receiptHandlers(db, options));
+  router.post("/products/:id/receipts", ...movementHandlers(db, options, "receipt"));
+
+  router.post("/products/:id/write-offs", ...movementHandlers(db, options, "write_off"));
 
   router.get("/products", (_req, res) => {
     res.status(200).json({ items: listProducts(db) });
