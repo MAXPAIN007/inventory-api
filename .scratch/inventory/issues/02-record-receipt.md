@@ -4,7 +4,7 @@
 
 **Blocked by:** 01 (Create and read Products)
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] `POST /products/:id/receipts` with `{ quantity, note? }` returns `201` with `{ movement, stockLevel }`. The Movement view has `id`, `productId`, `kind` (`receipt`), `quantity`, `note` (string or `null`), `recordedBy` (`{ id, username }`) and `createdAt`. `stockLevel` is the Stock level after the Receipt.
 - [ ] The route is allowed for `admin` and `manager` through `requireRole(...)`. A `viewer` gets `403 forbidden`. No Session gets `401`.
