@@ -9,6 +9,7 @@ import type { Db } from "./db/client.js";
 import type { ScryptParams } from "./auth/passwords.js";
 import { authRouter, loginHandlers } from "./routes/auth.js";
 import { healthRouter } from "./routes/health.js";
+import { usersRouter } from "./routes/users.js";
 
 export const notFoundHandler: RequestHandler = (_req, res) => {
   res.status(404).json({ error: "not_found" });
@@ -54,6 +55,7 @@ export function createApp(db: Db, options: AppOptions): Express {
   // Everything mounted below this line requires a valid Session.
   app.use(authenticate(db, options.clock));
   app.use(authRouter(db, options));
+  app.use(usersRouter(db, options));
   app.use(notFoundHandler);
   app.use(errorHandler);
   return app;
