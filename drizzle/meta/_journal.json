@@ -15,6 +15,13 @@
       "when": 1798410629657,
       "tag": "0001_chunky_zarek",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1798411381299,
+      "tag": "0002_parched_black_queen",
+      "breakpoints": true
     }
   ]
 }
