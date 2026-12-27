@@ -4,7 +4,7 @@
 
 **Blocked by:** 02 (Create the first Admin, sign in and check identity)
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] A role middleware takes a list of allowed Roles. A signed-in caller with another Role gets `403` with `{ "error": "forbidden" }`. An anonymous caller still gets `401`.
 - [ ] `POST /users` takes `{ "username", "password", "role" }` and returns `201` with the Account. The representation has `id`, `username`, `role`, `isActive`, `createdAt` and `updatedAt`, and never the password hash.
