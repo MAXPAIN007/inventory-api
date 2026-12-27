@@ -40,3 +40,20 @@ export const sessions = sqliteTable(
     index("sessions_expires_at_idx").on(t.expiresAt),
   ],
 );
+
+export const products = sqliteTable(
+  "products",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    sku: text("sku").notNull().unique(),
+    name: text("name").notNull(),
+    unit: text("unit").notNull(),
+    quantity: integer("quantity").notNull().default(0),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (t) => [
+    check("products_sku_lower", sql`${t.sku} = lower(${t.sku})`),
+    check("products_quantity_range", sql`${t.quantity} >= 0 AND ${t.quantity} <= 1000000000`),
+  ],
+);

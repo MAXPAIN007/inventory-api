@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] `POST /products` with `{ sku, name, unit }` creates a Product and returns `201` with the Product view (`id`, `sku`, `name`, `unit`, `createdAt`, `updatedAt`). It is allowed for `admin` and `manager` through `requireRole(...)`. A `viewer` gets `403 forbidden`. A request without a Session gets `401 unauthorized`.
 - [ ] The SKU is lower-cased before it is checked and stored. A duplicate SKU, in any letter case, returns `409` with `sku_taken` and creates nothing.
