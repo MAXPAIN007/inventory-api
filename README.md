@@ -73,6 +73,37 @@ Every route except `GET /health` and `POST /auth/login` requires a valid
 Session, sent in the `sid` cookie. A request without one gets
 `401 {"error":"unauthorized"}`, also for a path that does not exist.
 
+### Sign-in throttle
+
+After 5 failed sign-ins in a row for the same username and client address, the
+server refuses further sign-in attempts for that pair for 15 minutes. The block
+ends by itself. A successful sign-in resets the count. Attempts for an unknown
+username count in the same way. A different username, or a different address,
+is not affected. A blocked attempt gets `429` even with the correct password,
+and the server does not hash the password for it.
+
+The counters live in process memory. They are lost on restart and are not
+shared between several server processes. Expired blocks and old failures are
+removed from memory.
+
+#### Client address
+
+By default the client address is the socket address, and forwarding headers
+such as `X-Forwarded-For` are ignored. If the server runs behind reverse
+proxies, set `TRUST_PROXY` to the number of proxies between the client and the
+server (for example `1` for one proxy). The server then takes the client
+address from `X-Forwarded-For`, counting from the end of the header.
+
+**`TRUST_PROXY` must match the real proxy topology.**
+
+- If it is too low (or off) behind a proxy, every client shares the proxy's
+  address, and a few failed sign-ins can block everyone who uses that username.
+- If it is too high, or set when no proxy is in front, a client can forge
+  `X-Forwarded-For` and avoid the block.
+
+An invalid value stops the server at start, with the other configuration
+problems, and the value is not printed.
+
 ### First Admin
 
 There is no public registration. Create the first Admin on the server:
@@ -97,6 +128,7 @@ lower-cased. Password: 12 to 128 characters, and not equal to the username.
 | `PORT`          | `3000`                                   | Integer from 1 to 65535.                                               |
 | `DATABASE_FILE` | `./data/inventory.db`                    | Must not be empty.                                                     |
 | `COOKIE_SECURE` | `true` in production, otherwise `false`  | `true` or `false`. `false` is refused when `NODE_ENV` is `production`. |
+| `TRUST_PROXY`   | `0` (off)                                | Whole number of trusted reverse proxies in front of the server. See [Client address](#client-address). |
 | `NODE_ENV`      | not set                                  | Only the value `production` changes behavior (the default above).      |
 
 `.env.example` only documents these variables. **The server does not load
@@ -128,13 +160,16 @@ is not case-sensitive.
   does not extend it. The token appears only in this cookie.
 - `401 {"error":"invalid_credentials"}` for an unknown username, a wrong
   password or a Deactivated account. The three cases look the same.
+- `429 {"error":"too_many_attempts"}` and a `Retry-After` header (seconds) when
+  the same username and client address have failed 5 times in a row. See
+  [Sign-in throttle](#sign-in-throttle).
 - `400 {"error":"invalid_request"}` for a body that is invalid or has missing
   or wrong fields.
 - `413 {"error":"payload_too_large"}` for a body over 10 KB.
 - `415 {"error":"unsupported_media_type"}` for a body that is not
   `application/json`.
 
-Sign-out, sign-in throttling and password change are not implemented yet.
+Password change is not implemented yet.
 
 ### `GET /auth/me`
 

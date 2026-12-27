@@ -43,6 +43,9 @@ export interface AppOptions {
 export function createApp(db: Db, options: AppOptions): Express {
   const app = express();
   app.disable("x-powered-by");
+  // `req.ip` is the socket address unless the operator names trusted proxies.
+  // Forwarding headers are ignored otherwise.
+  if (options.config.trustProxy > 0) app.set("trust proxy", options.config.trustProxy);
 
   // Public routes. Name each one here, before `authenticate`.
   app.use(healthRouter(db));
