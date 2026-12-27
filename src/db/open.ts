@@ -1,6 +1,7 @@
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { createDb, type Db } from "./client.js";
+import { deleteExpiredSessions } from "../auth/sessions.js";
 import { runMigrations } from "./migrate.js";
 
 /**
@@ -17,6 +18,26 @@ export function openMigratedDb(
   const db = createDb(file);
   try {
     migrate(db);
+  } catch (err) {
+    db.$client.close();
+    throw err;
+  }
+  return db;
+}
+
+/**
+ * Prepares the database for the server: opens it, applies migrations, then
+ * deletes the Sessions that have expired. Throws on any failure, after closing
+ * the connection.
+ */
+export function openServerDb(
+  file: string,
+  clock: () => number,
+  migrate: (db: Db) => void = runMigrations,
+): Db {
+  const db = openMigratedDb(file, migrate);
+  try {
+    deleteExpiredSessions(db, clock());
   } catch (err) {
     db.$client.close();
     throw err;

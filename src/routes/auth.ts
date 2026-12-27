@@ -1,4 +1,4 @@
-import { serialize } from "cookie";
+import { parse, serialize } from "cookie";
 import { and, eq } from "drizzle-orm";
 import { Router, type RequestHandler } from "express";
 import { PASSWORD_MAX, USERNAME_MAX } from "../auth/credentials.js";
@@ -8,11 +8,20 @@ import {
   verifyPassword,
   type ScryptParams,
 } from "../auth/passwords.js";
-import { createSession, SESSION_TTL_MS } from "../auth/sessions.js";
+import { createSession, deleteSession, hashToken, SESSION_TTL_MS } from "../auth/sessions.js";
 import type { Config } from "../config.js";
 import type { Db } from "../db/client.js";
 import { users } from "../db/schema.js";
 import { jsonBody } from "../http/json-body.js";
+
+function cookieAttributes(config: Config) {
+  return {
+    httpOnly: true,
+    sameSite: "strict",
+    path: "/",
+    secure: config.cookieSecure,
+  } as const;
+}
 
 function parseLogin(body: unknown): { username: string; password: string } | undefined {
   if (typeof body !== "object" || body === null) return undefined;
@@ -63,6 +72,7 @@ export function loginHandlers(db: Db, options: LoginOptions): RequestHandler[] {
     // The password check was asynchronous. Before the write, confirm in one
     // transaction that nothing changed in the meantime.
     const now = options.clock();
+    const oldToken = parse(req.headers.cookie ?? "")[SESSION_COOKIE];
     const signedIn = db.transaction(
       (tx) => {
         const current = tx
@@ -76,7 +86,10 @@ export function loginHandlers(db: Db, options: LoginOptions): RequestHandler[] {
             ),
           )
           .get();
-        return current ? { user: current, token: createSession(tx, account.id, now) } : undefined;
+        if (!current) return undefined;
+        // Signing in again on this device replaces the Session it carried.
+        if (oldToken) deleteSession(tx, hashToken(oldToken));
+        return { user: current, token: createSession(tx, account.id, now) };
       },
       { behavior: "immediate" },
     );
@@ -88,11 +101,8 @@ export function loginHandlers(db: Db, options: LoginOptions): RequestHandler[] {
     res.append(
       "Set-Cookie",
       serialize(SESSION_COOKIE, signedIn.token, {
-        httpOnly: true,
-        sameSite: "strict",
-        path: "/",
+        ...cookieAttributes(options.config),
         maxAge: SESSION_TTL_MS / 1000,
-        secure: options.config.cookieSecure,
       }),
     );
     // Id, username and Role are those read inside the transaction.
@@ -103,8 +113,16 @@ export function loginHandlers(db: Db, options: LoginOptions): RequestHandler[] {
 }
 
 /** Routes of the signed-in Employee. Mount behind `authenticate`. */
-export function authRouter(): Router {
+export function authRouter(db: Db, config: Config): Router {
   const router = Router();
+
+  // Needs no body, so it skips the JSON checks.
+  router.post("/auth/logout", (req, res) => {
+    // `authenticate` always sets `req.auth` before this runs.
+    if (req.auth) deleteSession(db, req.auth.sessionId);
+    res.append("Set-Cookie", serialize(SESSION_COOKIE, "", { ...cookieAttributes(config), maxAge: 0 }));
+    res.status(204).end();
+  });
 
   router.get("/auth/me", (req, res) => {
     // `authenticate` always sets `req.auth` before this runs.

@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { eq, lte } from "drizzle-orm";
 import type { Db } from "../db/client.js";
 import { sessions, users } from "../db/schema.js";
 
@@ -70,4 +70,14 @@ export function createSession(
     })
     .run();
   return token;
+}
+
+/** Deletes one Session by the SHA-256 of its token. A missing Session is not an error. */
+export function deleteSession(db: Pick<Db, "delete">, tokenHash: string): void {
+  db.delete(sessions).where(eq(sessions.tokenHash, tokenHash)).run();
+}
+
+/** Deletes every Session that has expired at `now`. Returns how many it removed. */
+export function deleteExpiredSessions(db: Db, now: number): number {
+  return db.delete(sessions).where(lte(sessions.expiresAt, now)).run().changes;
 }
