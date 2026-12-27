@@ -6,6 +6,8 @@ import express, {
 import { authenticate } from "./auth/middleware.js";
 import type { Config } from "./config.js";
 import type { Db } from "./db/client.js";
+import type { ScryptParams } from "./auth/passwords.js";
+import { authRouter, loginHandlers } from "./routes/auth.js";
 import { healthRouter } from "./routes/health.js";
 
 export const notFoundHandler: RequestHandler = (_req, res) => {
@@ -28,10 +30,14 @@ export const errorHandler: ErrorRequestHandler = (err, _req, res, next) => {
 };
 
 export interface AppOptions {
-  /** Not read yet: later authentication tickets use it (cookie, proxy settings). */
   config: Config;
   /** Current time in milliseconds since the Unix epoch. */
   clock: () => number;
+  /**
+   * Password hashing cost. For tests only: production leaves it out, and it is
+   * never read from the environment.
+   */
+  hashing?: ScryptParams;
 }
 
 export function createApp(db: Db, options: AppOptions): Express {
@@ -40,9 +46,11 @@ export function createApp(db: Db, options: AppOptions): Express {
 
   // Public routes. Name each one here, before `authenticate`.
   app.use(healthRouter(db));
+  app.post("/auth/login", ...loginHandlers(db, options));
 
   // Everything mounted below this line requires a valid Session.
   app.use(authenticate(db, options.clock));
+  app.use(authRouter());
   app.use(notFoundHandler);
   app.use(errorHandler);
   return app;

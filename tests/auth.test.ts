@@ -9,13 +9,14 @@ import {
   insertSession,
   NOW,
   testConfig,
+  testHashing,
 } from "./helpers/auth.js";
 import { createTestDb } from "./helpers/db.js";
 
 function setup() {
   const db = createTestDb();
   const clock = createClock();
-  const app = createApp(db, { config: testConfig, clock });
+  const app = createApp(db, { config: testConfig, clock, hashing: testHashing });
   return { db, clock, app };
 }
 

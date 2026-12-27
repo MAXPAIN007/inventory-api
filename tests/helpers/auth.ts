@@ -1,10 +1,12 @@
 import { createHash, randomBytes } from "node:crypto";
+import { eq } from "drizzle-orm";
+import { hashPassword } from "../../src/auth/passwords.js";
 import type { Config } from "../../src/config.js";
 import type { Db } from "../../src/db/client.js";
 import { sessions, users } from "../../src/db/schema.js";
 
 export const NOW = 1_800_000_000_000;
-export const testConfig: Config = { port: 0, databaseFile: ":memory:" };
+export const testConfig: Config = { port: 0, databaseFile: ":memory:", cookieSecure: false };
 
 /** A controllable clock. Move it with `clock.now = ...`. */
 export function createClock(start = NOW): { now: number; (): number } {
@@ -57,4 +59,19 @@ export function insertSession(
     })
     .run();
   return token;
+}
+
+/** Cheap scrypt parameters, so tests stay fast. */
+export const testHashing = { N: 16, r: 1, p: 1 };
+
+/** Inserts an Account whose password is really hashed (cheap parameters). */
+export async function insertAccountWithPassword(
+  db: Db,
+  password: string,
+  opts: Parameters<typeof insertAccount>[1] = {},
+): Promise<number> {
+  const id = insertAccount(db, opts);
+  const passwordHash = await hashPassword(password, testHashing);
+  db.update(users).set({ passwordHash }).where(eq(users.id, id)).run();
+  return id;
 }

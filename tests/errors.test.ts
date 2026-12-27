@@ -8,10 +8,11 @@ import {
   insertAccount,
   insertSession,
   testConfig,
+  testHashing,
 } from "./helpers/auth.js";
 import { createTestDb } from "./helpers/db.js";
 
-const options = { config: testConfig, clock: createClock() };
+const options = { config: testConfig, clock: createClock(), hashing: testHashing };
 
 let db: Db | undefined;
 
