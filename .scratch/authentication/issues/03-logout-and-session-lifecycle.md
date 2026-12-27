@@ -4,7 +4,7 @@
 
 **Blocked by:** 02 (Create the first Admin, sign in and check identity)
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] `POST /auth/logout` with a valid Session returns `204`, deletes that Session from the database, and clears the cookie with the same attributes. A later `GET /auth/me` with the old cookie returns `401`.
 - [ ] `POST /auth/logout` without a valid Session returns `401`. It does not need a JSON body or the `application/json` content type.
