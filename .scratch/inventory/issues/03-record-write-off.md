@@ -4,7 +4,7 @@
 
 **Blocked by:** 02 (Record a Receipt)
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] `POST /products/:id/write-offs` with `{ quantity, note? }` returns `201` with `{ movement, stockLevel }`, where the movement has `kind` `write_off`. Role rules, recorder, time, quantity and note validation, and `404` behave as for a Receipt.
 - [ ] A Write-off larger than the Stock level returns `409` with `{ "error": "insufficient_stock", "available": <Stock level> }`. A Write-off equal to the Stock level succeeds and leaves 0.
