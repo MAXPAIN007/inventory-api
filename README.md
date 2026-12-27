@@ -2,9 +2,10 @@
 
 Inventory management API for a small shop.
 
-This repository currently contains only the project skeleton: server, database
-connection, automated tests and a health endpoint. There are no business
-endpoints or tables yet.
+This repository currently contains the project skeleton (server, database
+connection, automated tests and a health endpoint) and the foundation of
+authentication (`users` and `sessions` tables, default-closed routes). There
+are no business endpoints yet.
 
 ## Requirements
 
@@ -56,9 +57,19 @@ npm run dev
 | `npm run db:generate`  | Generates SQL migrations from `src/db/schema.ts`.       |
 | `npm run db:migrate`   | Applies generated migrations to the database file.      |
 
-The server does not apply migrations on start. Run `npm run db:migrate`
-yourself. There are no migrations yet. The server creates the `data/`
-directory on start. If you run `db:migrate` first, create `data/` yourself.
+### Migrations
+
+The server applies all committed migrations by itself, before it starts
+listening. If a migration fails, it logs the message, does not accept requests
+and exits with code 1. You can also apply them by hand with
+`npm run db:migrate`. The server creates the `data/` directory on start. If
+you run `db:migrate` first, create `data/` yourself.
+
+### Access
+
+Every route except `GET /health` requires a valid Session, sent in the `sid`
+cookie. A request without one gets `401 {"error":"unauthorized"}`, also for a
+path that does not exist. There is no sign-in endpoint yet.
 
 ## Configuration
 

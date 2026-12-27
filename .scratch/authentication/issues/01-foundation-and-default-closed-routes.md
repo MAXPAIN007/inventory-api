@@ -4,7 +4,7 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] One shared function applies all committed migrations. The server start, the tests and the later command-line scripts use it.
 - [ ] The first migration applies cleanly from the current empty migration journal. If the migrator fails on an empty journal, the ticket reports it.

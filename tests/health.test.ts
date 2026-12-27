@@ -5,6 +5,9 @@ import request from "supertest";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/app.js";
 import { createDb, type Db } from "../src/db/client.js";
+import { createClock, testConfig } from "./helpers/auth.js";
+
+const options = { config: testConfig, clock: createClock() };
 
 let db: Db | undefined;
 let tmpDir: string | undefined;
@@ -20,7 +23,7 @@ afterEach(() => {
 describe("GET /health", () => {
   it("responds 200 with status ok when the database is reachable", async () => {
     db = createDb(":memory:");
-    const res = await request(createApp(db)).get("/health");
+    const res = await request(createApp(db, options)).get("/health");
 
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ status: "ok" });
@@ -30,7 +33,7 @@ describe("GET /health", () => {
     tmpDir = mkdtempSync(join(tmpdir(), "inventory-health-"));
     const file = join(tmpDir, "secret-name.db");
     db = createDb(file);
-    const app = createApp(db);
+    const app = createApp(db, options);
     db.$client.close();
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});
 
