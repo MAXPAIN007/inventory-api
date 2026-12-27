@@ -1,8 +1,7 @@
-import { mkdirSync } from "node:fs";
-import { dirname } from "node:path";
 import { createApp } from "./app.js";
 import { loadConfig, type Config } from "./config.js";
-import { createDb, type Db } from "./db/client.js";
+import type { Db } from "./db/client.js";
+import { openMigratedDb } from "./db/open.js";
 
 const SHUTDOWN_TIMEOUT_MS = 10_000;
 
@@ -20,16 +19,14 @@ try {
 
 let db: Db;
 try {
-  if (config.databaseFile !== ":memory:") {
-    mkdirSync(dirname(config.databaseFile), { recursive: true });
-  }
-  db = createDb(config.databaseFile);
+  db = openMigratedDb(config.databaseFile);
 } catch (err) {
-  console.error("failed to open the database:", messageOf(err));
+  // Nothing listens yet, so no request is accepted on a broken schema.
+  console.error("failed to prepare the database:", messageOf(err));
   process.exit(1);
 }
 
-const server = createApp(db).listen(config.port);
+const server = createApp(db, { config, clock: Date.now }).listen(config.port);
 server.on("listening", () => {
   console.log(`inventory-api listening on port ${config.port}`);
 });
