@@ -58,6 +58,7 @@ npm run dev
 | `npm run db:generate`  | Generates SQL migrations from `src/db/schema.ts`.       |
 | `npm run db:migrate`   | Applies generated migrations to the database file.      |
 | `npm run create-admin` | Creates the first Admin (see [First Admin](#first-admin)). |
+| `npm run reset-admin-password` | Sets a new password for an Admin (see [Lost Admin password](#lost-admin-password)). |
 
 ### Migrations
 
@@ -120,6 +121,26 @@ error. You can give the username as an argument: `npm run create-admin -- boss`.
 
 Username: 3 to 32 characters of `a-z`, `0-9`, `.`, `_` and `-`. Input is
 lower-cased. Password: 12 to 128 characters, and not equal to the username.
+
+### Lost Admin password
+
+If an Admin forgets their password and no other Admin can reset it through the
+API, reset it on the server:
+
+```sh
+npm run reset-admin-password
+```
+
+The command applies migrations, then asks for the username and the new
+password. The password is typed twice and is not shown. It needs an interactive
+terminal. It never takes the password from arguments, the environment or logs.
+You can give the username as an argument:
+`npm run reset-admin-password -- boss`.
+
+It works only for an Account with the Role `admin`. For any other username or
+Role it exits with an error and changes nothing. It deletes all Sessions of the
+Account, so the Admin must sign in again. A Deactivated Admin can be reset, and
+stays Deactivated. The password follows the same rules as above.
 
 ## Configuration
 
