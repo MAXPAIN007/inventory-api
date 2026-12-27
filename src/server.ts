@@ -1,7 +1,7 @@
 import { createApp } from "./app.js";
 import { loadConfig, type Config } from "./config.js";
 import type { Db } from "./db/client.js";
-import { openMigratedDb } from "./db/open.js";
+import { openServerDb } from "./db/open.js";
 
 const SHUTDOWN_TIMEOUT_MS = 10_000;
 
@@ -19,7 +19,7 @@ try {
 
 let db: Db;
 try {
-  db = openMigratedDb(config.databaseFile);
+  db = openServerDb(config.databaseFile, Date.now);
 } catch (err) {
   // Nothing listens yet, so no request is accepted on a broken schema.
   console.error("failed to prepare the database:", messageOf(err));
