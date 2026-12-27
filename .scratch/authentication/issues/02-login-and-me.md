@@ -4,7 +4,7 @@
 
 **Blocked by:** 01 (Foundation and default-closed routes)
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] Password hashing uses asynchronous scrypt with `N=2^17`, `r=8`, `p=1`, a 64-byte key, a 16-byte random salt and `maxmem` of 256 MiB. The stored value has the form `scrypt$N$r$p$salt$hash` and is compared in constant time.
 - [ ] One test uses the production parameters and performs a real hash and a real check. A correct password passes, a wrong one fails, and the stored string carries the parameters.
