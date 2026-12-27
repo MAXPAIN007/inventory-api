@@ -4,7 +4,7 @@
 
 **Blocked by:** 04 (Movement history)
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] `GET /stock` returns `200` with `{ items }`. Each item has `id`, `sku`, `name`, `unit` and `quantity`. Items are ordered by SKU. There is no pagination. The route needs no role check, so a `viewer` can use it. No Session gets `401`.
 - [ ] A Product with no movements appears with a `quantity` of 0. With no Products, `items` is empty.

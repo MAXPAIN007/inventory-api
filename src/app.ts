@@ -10,6 +10,7 @@ import type { ScryptParams } from "./auth/passwords.js";
 import { authRouter, loginHandlers } from "./routes/auth.js";
 import { healthRouter } from "./routes/health.js";
 import { productsRouter } from "./routes/products.js";
+import { stockRouter } from "./routes/stock.js";
 import { usersRouter } from "./routes/users.js";
 
 export const notFoundHandler: RequestHandler = (_req, res) => {
@@ -58,6 +59,7 @@ export function createApp(db: Db, options: AppOptions): Express {
   app.use(authRouter(db, options));
   app.use(usersRouter(db, options));
   app.use(productsRouter(db, options));
+  app.use(stockRouter(db));
   app.use(notFoundHandler);
   app.use(errorHandler);
   return app;

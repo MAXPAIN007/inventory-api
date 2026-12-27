@@ -1,4 +1,4 @@
-import { count, desc, eq } from "drizzle-orm";
+import { asc, count, desc, eq } from "drizzle-orm";
 import type { Db } from "../db/client.js";
 import { parseId } from "../http/ids.js";
 import { products, stockMovements, users } from "../db/schema.js";
@@ -177,4 +177,27 @@ export function listMovements(
       total,
     };
   });
+}
+
+export interface StockItem {
+  id: number;
+  sku: string;
+  name: string;
+  unit: string;
+  quantity: number;
+}
+
+/** The Stock level of every Product, ordered by SKU. A new Product has 0. */
+export function listStock(db: Db): StockItem[] {
+  return db
+    .select({
+      id: products.id,
+      sku: products.sku,
+      name: products.name,
+      unit: products.unit,
+      quantity: products.quantity,
+    })
+    .from(products)
+    .orderBy(asc(products.sku))
+    .all();
 }
