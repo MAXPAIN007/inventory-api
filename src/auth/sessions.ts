@@ -77,6 +77,11 @@ export function deleteSession(db: Pick<Db, "delete">, tokenHash: string): void {
   db.delete(sessions).where(eq(sessions.tokenHash, tokenHash)).run();
 }
 
+/** Deletes every Session of one Account. `db` may be a transaction. */
+export function deleteSessionsOfUser(db: Pick<Db, "delete">, userId: number): void {
+  db.delete(sessions).where(eq(sessions.userId, userId)).run();
+}
+
 /** Deletes every Session that has expired at `now`. Returns how many it removed. */
 export function deleteExpiredSessions(db: Db, now: number): number {
   return db.delete(sessions).where(lte(sessions.expiresAt, now)).run().changes;

@@ -1,18 +1,25 @@
 import { parse, serialize } from "cookie";
-import { and, eq } from "drizzle-orm";
+import { and, eq, gt } from "drizzle-orm";
 import { Router, type RequestHandler } from "express";
 import { createLoginThrottle } from "../auth/login-throttle.js";
-import { PASSWORD_MAX, USERNAME_MAX } from "../auth/credentials.js";
+import { PASSWORD_MAX, USERNAME_MAX, validatePassword } from "../auth/credentials.js";
 import { SESSION_COOKIE } from "../auth/middleware.js";
 import {
   dummyHashFor,
+  hashPassword,
   verifyPassword,
   type ScryptParams,
 } from "../auth/passwords.js";
-import { createSession, deleteSession, hashToken, SESSION_TTL_MS } from "../auth/sessions.js";
+import {
+  createSession,
+  deleteSession,
+  deleteSessionsOfUser,
+  hashToken,
+  SESSION_TTL_MS,
+} from "../auth/sessions.js";
 import type { Config } from "../config.js";
 import type { Db } from "../db/client.js";
-import { users } from "../db/schema.js";
+import { sessions, users } from "../db/schema.js";
 import { jsonBody } from "../http/json-body.js";
 
 function cookieAttributes(config: Config) {
@@ -123,8 +130,111 @@ export function loginHandlers(db: Db, options: LoginOptions): RequestHandler[] {
   return [...jsonBody, handler] as RequestHandler[];
 }
 
+function parsePasswordChange(
+  body: unknown,
+): { currentPassword: string; newPassword: string } | undefined {
+  if (typeof body !== "object" || body === null) return undefined;
+  const { currentPassword, newPassword } = body as Record<string, unknown>;
+  if (typeof currentPassword !== "string" || typeof newPassword !== "string") return undefined;
+  if (currentPassword === "" || [...currentPassword].length > PASSWORD_MAX) return undefined;
+  return { currentPassword, newPassword };
+}
+
+/** `PUT /auth/password`. Mount behind `authenticate`. Open to every Role. */
+function changePasswordHandlers(db: Db, options: LoginOptions): RequestHandler[] {
+  const handler: RequestHandler = async (req, res) => {
+    // `authenticate` always sets `req.auth` before this runs.
+    const auth = req.auth;
+    if (!auth) {
+      res.status(401).json({ error: "unauthorized" });
+      return;
+    }
+    const unauthorized = (): void => {
+      res.status(401).json({ error: "unauthorized" });
+    };
+
+    const input = parsePasswordChange(req.body);
+    const rules = input && validatePassword(input.newPassword, auth.user.username);
+    if (!input || !rules?.ok) {
+      res.status(400).json({ error: "invalid_request" });
+      return;
+    }
+
+    const account = db
+      .select({ passwordHash: users.passwordHash, isActive: users.isActive })
+      .from(users)
+      .where(eq(users.id, auth.user.id))
+      .get();
+    if (!account || account.isActive !== 1) {
+      unauthorized();
+      return;
+    }
+    if (!(await verifyPassword(input.currentPassword, account.passwordHash))) {
+      res.status(403).json({ error: "invalid_current_password" });
+      return;
+    }
+    // Hashing is asynchronous, so it runs before the synchronous transaction.
+    const newHash = await hashPassword(rules.value, options.hashing);
+
+    const now = options.clock();
+    const outcome = db.transaction(
+      (tx) => {
+        const current = tx
+          .select({ passwordHash: users.passwordHash, isActive: users.isActive })
+          .from(users)
+          .where(eq(users.id, auth.user.id))
+          .get();
+        if (!current || current.isActive !== 1) return { status: "unauthorized" } as const;
+        // The Session of this request must still exist, belong to this Account
+        // and not be expired. It may have ended while the password was hashed.
+        const session = tx
+          .select({ tokenHash: sessions.tokenHash })
+          .from(sessions)
+          .where(
+            and(
+              eq(sessions.tokenHash, auth.sessionId),
+              eq(sessions.userId, auth.user.id),
+              gt(sessions.expiresAt, now),
+            ),
+          )
+          .get();
+        if (!session) return { status: "unauthorized" } as const;
+        // Compare-and-set: the hash must still be the one that was checked.
+        if (current.passwordHash !== account.passwordHash) return { status: "conflict" } as const;
+        tx.update(users)
+          .set({ passwordHash: newHash, updatedAt: now })
+          .where(eq(users.id, auth.user.id))
+          .run();
+        deleteSessionsOfUser(tx, auth.user.id);
+        return { status: "changed", token: createSession(tx, auth.user.id, now) } as const;
+      },
+      { behavior: "immediate" },
+    );
+
+    if (outcome.status === "unauthorized") {
+      unauthorized();
+      return;
+    }
+    if (outcome.status === "conflict") {
+      res.status(409).json({ error: "conflict" });
+      return;
+    }
+    res.append(
+      "Set-Cookie",
+      serialize(SESSION_COOKIE, outcome.token, {
+        ...cookieAttributes(options.config),
+        maxAge: SESSION_TTL_MS / 1000,
+      }),
+    );
+    res.status(204).end();
+  };
+
+  return [...jsonBody, handler] as RequestHandler[];
+}
+
 /** Routes of the signed-in Employee. Mount behind `authenticate`. */
-export function authRouter(db: Db, config: Config): Router {
+export function authRouter(db: Db, options: LoginOptions): Router {
+  const { config } = options;
   const router = Router();
 
   // Needs no body, so it skips the JSON checks.
@@ -139,6 +249,9 @@ export function authRouter(db: Db, config: Config): Router {
     // `authenticate` always sets `req.auth` before this runs.
     res.status(200).json({ user: req.auth?.user });
   });
+
+  // Open to every Role: it changes the caller's own password, so no `requireRole`.
+  router.put("/auth/password", ...changePasswordHandlers(db, options));
 
   return router;
 }
