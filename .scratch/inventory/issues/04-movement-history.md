@@ -4,7 +4,7 @@
 
 **Blocked by:** 03 (Record a Write-off)
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] `GET /products/:id/movements` returns `200` with `{ items, total }`. It needs no role check, so a `viewer` can use it. No Session gets `401`.
 - [ ] Items are Movement views, ordered newest first by movement id. `total` is the number of all movements of that Product, not of the page.
