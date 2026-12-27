@@ -3,7 +3,14 @@ import { requireRole } from "../auth/middleware.js";
 import type { Db } from "../db/client.js";
 import { jsonBody } from "../http/json-body.js";
 import { parseId } from "../http/ids.js";
-import { createProduct, getProduct, listProducts, parseNewProduct } from "../products/service.js";
+import {
+  createProduct,
+  getProduct,
+  listProducts,
+  parseNewProduct,
+  parseProductPatch,
+  updateProduct,
+} from "../products/service.js";
 import {
   listMovements,
   parseMovementBody,
@@ -32,6 +39,30 @@ function createHandlers(db: Db, options: ProductsOptions): RequestHandler[] {
     res.status(201).json(product);
   };
   return [requireRole("admin", "manager"), ...jsonBody, handler] as RequestHandler[];
+}
+
+/** `PATCH /products/:id`. Admin only. */
+function updateHandlers(db: Db, options: ProductsOptions): RequestHandler[] {
+  const handler: RequestHandler = (req, res) => {
+    const id = parseId(req.params.id);
+    if (id === undefined) {
+      res.status(404).json({ error: "not_found" });
+      return;
+    }
+    const patch = parseProductPatch(req.body);
+    if (!patch) {
+      res.status(400).json({ error: "invalid_request" });
+      return;
+    }
+    const result = updateProduct(db, id, patch, options.clock());
+    if (!result.ok) {
+      if (result.reason === "not_found") res.status(404).json({ error: "not_found" });
+      else res.status(409).json({ error: result.reason });
+      return;
+    }
+    res.status(200).json(result.product);
+  };
+  return [requireRole("admin"), ...jsonBody, handler] as RequestHandler[];
 }
 
 /** `POST /products/:id/receipts` and `/write-offs`. Admin and Manager. */
@@ -67,6 +98,8 @@ export function productsRouter(db: Db, options: ProductsOptions): Router {
   const router = Router();
 
   router.post("/products", ...createHandlers(db, options));
+
+  router.patch("/products/:id", ...updateHandlers(db, options));
 
   router.post("/products/:id/receipts", ...movementHandlers(db, options, "receipt"));
 

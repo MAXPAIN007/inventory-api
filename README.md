@@ -245,6 +245,103 @@ number. `401` and `403` as for `POST /users`.
 Unknown routes return `404 {"error":"not_found"}`. Unhandled errors return
 `500 {"error":"internal_error"}`.
 
+## Inventory
+
+Products, Stock movements and Stock levels. Every route needs a Session. Routes
+that read data are open to every Role. Routes that create or change data
+declare their Roles. A refused Role gets `403 {"error":"forbidden"}`, and no
+Session gets `401 {"error":"unauthorized"}`. Times are milliseconds since the
+Unix epoch. A route that takes a body accepts JSON of at most 10 KB:
+`413 {"error":"payload_too_large"}` for a larger body and
+`415 {"error":"unsupported_media_type"}` for another content type. An unknown
+field in a body is `400 {"error":"invalid_request"}`.
+
+A Product id in a path must be a positive whole number. Any other value, and an
+id that does not exist, gives `404 {"error":"not_found"}`.
+
+| Route | Roles | What it does |
+| --- | --- | --- |
+| `POST /products` | admin, manager | Creates a Product |
+| `GET /products` | every Role | Lists Products |
+| `GET /products/:id` | every Role | Reads one Product |
+| `PATCH /products/:id` | admin | Changes the name or the Unit of measure |
+| `POST /products/:id/receipts` | admin, manager | Records a Receipt |
+| `POST /products/:id/write-offs` | admin, manager | Records a Write-off |
+| `GET /products/:id/movements` | every Role | Reads the Movement history |
+| `GET /stock` | every Role | Lists the Stock level of every Product |
+
+There is no route that deletes a Product or edits or deletes a Stock movement.
+
+The Product view is `{"id","sku","name","unit","createdAt","updatedAt"}`. It
+does not include the Stock level. The Movement view is
+`{"id","productId","kind","quantity","note","recordedBy":{"id","username"},"createdAt"}`.
+`kind` is `receipt` or `write_off`, and `note` is a string or `null`.
+
+### `POST /products`
+
+Body: `{ "sku", "name", "unit" }`.
+
+- The SKU is lower-cased before it is checked and stored. It must have 1 to 64
+  characters and no leading or trailing whitespace. It never changes later.
+- The name is trimmed and must have 1 to 200 characters. Names are not unique.
+- The Unit of measure (for example `pcs`) must have 1 to 20 characters and not
+  be only whitespace. It is stored as sent.
+- `201` with the Product view.
+- `400 {"error":"invalid_request"}` for an invalid or missing field.
+- `409 {"error":"sku_taken"}` if the SKU exists in any letter case.
+
+### `GET /products` and `GET /products/:id`
+
+`GET /products` returns `200 {"items":[Product view]}`, ordered by SKU, with no
+pagination. `GET /products/:id` returns `200` with the Product view, or `404`.
+
+### `PATCH /products/:id`
+
+Admin only. Body: `name` and/or `unit`, at least one, with the same rules as
+`POST /products`.
+
+- `200` with the Product view and a new `updatedAt`.
+- `400 {"error":"invalid_request"}` for `sku`, any other unknown field, an empty
+  body or an invalid value. Nothing changes.
+- `409 {"error":"unit_locked"}` if `unit` differs from the stored one and the
+  Product has at least one Stock movement. Nothing changes. Sending the stored
+  `unit` is accepted. The name can change at any time.
+- `403` for `manager` and `viewer`.
+
+### `POST /products/:id/receipts` and `POST /products/:id/write-offs`
+
+Admin and manager. Body: `{ "quantity", "note"? }`.
+
+- `quantity` is a JSON whole number from 1 to 1,000,000,000. `note` is a string
+  of at most 500 characters. An empty note is stored as `null`.
+- The recorder is the Account of the Session. The time is set by the server.
+  A body field that names either is an unknown field.
+- `201 {"movement":Movement view,"stockLevel":<number>}`. `stockLevel` is the
+  Stock level after the movement.
+- `400 {"error":"invalid_request"}` for an invalid body.
+- `409 {"error":"quantity_limit_exceeded"}` for a Receipt that would take the
+  Stock level over 1,000,000,000.
+- `409 {"error":"insufficient_stock","available":<number>}` for a Write-off
+  larger than the Stock level. `available` is the Stock level.
+- A refused request changes nothing. Each movement and its change of the Stock
+  level happen in one transaction.
+- `403` for `viewer`.
+
+### `GET /products/:id/movements`
+
+Query: `limit` (1 to 200, default 50) and `offset` (0 or more, default 0).
+
+- `200 {"items":[Movement view],"total":<number>}`. Items are newest first.
+  `total` counts all movements of the Product, not only the page.
+- `400 {"error":"invalid_request"}` for a `limit` or `offset` that is not a
+  whole number in range, or is given more than once.
+- A movement keeps showing its recorder after the Account is Deactivated.
+
+### `GET /stock`
+
+`200 {"items":[{"id","sku","name","unit","quantity"}]}`, ordered by SKU, with no
+pagination. A Product with no movements has `quantity` 0.
+
 ## Shutdown
 
 On `SIGINT` or `SIGTERM` the server stops accepting connections, waits for

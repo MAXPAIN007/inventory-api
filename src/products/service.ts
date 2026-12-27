@@ -1,6 +1,6 @@
 import { asc, eq } from "drizzle-orm";
 import type { Db } from "../db/client.js";
-import { products } from "../db/schema.js";
+import { products, stockMovements } from "../db/schema.js";
 
 export const SKU_MAX = 64;
 export const NAME_MAX = 200;
@@ -33,6 +33,20 @@ const productColumns = {
 
 const length = (text: string): number => [...text].length;
 
+/** The trimmed name, or `undefined` when it breaks the rules. */
+function validName(name: unknown): string | undefined {
+  if (typeof name !== "string") return undefined;
+  const trimmed = name.trim();
+  return trimmed.length === 0 || length(trimmed) > NAME_MAX ? undefined : trimmed;
+}
+
+/** The unit as sent, or `undefined` when it breaks the rules. */
+function validUnit(unit: unknown): string | undefined {
+  if (typeof unit !== "string") return undefined;
+  // Trimming is only for the emptiness check; the stored value is not changed.
+  return unit.trim().length === 0 || length(unit) > UNIT_MAX ? undefined : unit;
+}
+
 /**
  * Checks a request body and returns the normalised input, or `undefined` when
  * a rule is broken. The SKU is lower-cased before it is checked; the name is
@@ -52,11 +66,10 @@ export function parseNewProduct(body: unknown): NewProduct | undefined {
   if (lowerSku.length === 0 || lowerSku !== lowerSku.trim() || length(lowerSku) > SKU_MAX) {
     return undefined;
   }
-  const trimmedName = name.trim();
-  if (trimmedName.length === 0 || length(trimmedName) > NAME_MAX) return undefined;
-  // Trimming is only for the emptiness check; the stored value is not changed.
-  if (unit.trim().length === 0 || length(unit) > UNIT_MAX) return undefined;
-  return { sku: lowerSku, name: trimmedName, unit };
+  const validatedName = validName(name);
+  const validatedUnit = validUnit(unit);
+  if (validatedName === undefined || validatedUnit === undefined) return undefined;
+  return { sku: lowerSku, name: validatedName, unit: validatedUnit };
 }
 
 /** Inserts a Product. Returns `undefined` when the SKU is already taken. */
@@ -75,4 +88,71 @@ export function listProducts(db: Db): ProductView[] {
 
 export function getProduct(db: Db, id: number): ProductView | undefined {
   return db.select(productColumns).from(products).where(eq(products.id, id)).get();
+}
+
+/**
+ * Checks a `PATCH` body: `name` and/or `unit`, at least one, nothing else.
+ * Returns `undefined` when a rule is broken. The `sku` can never be changed.
+ */
+export function parseProductPatch(body: unknown): { name?: string; unit?: string } | undefined {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) return undefined;
+  const record = body as Record<string, unknown>;
+  if (Object.keys(record).some((key) => key !== "name" && key !== "unit")) return undefined;
+  const patch: { name?: string; unit?: string } = {};
+  if ("name" in record) {
+    patch.name = validName(record.name);
+    if (patch.name === undefined) return undefined;
+  }
+  if ("unit" in record) {
+    patch.unit = validUnit(record.unit);
+    if (patch.unit === undefined) return undefined;
+  }
+  return patch.name === undefined && patch.unit === undefined ? undefined : patch;
+}
+
+export type UpdateProductResult =
+  | { ok: true; product: ProductView }
+  | { ok: false; reason: "not_found" | "unit_locked" };
+
+/**
+ * Changes the name and/or the Unit of measure of a Product. One transaction
+ * that takes the write lock first, so a Stock movement cannot be recorded
+ * between the lock check and the write. A different unit is refused once the
+ * Product has a Stock movement; the stored unit is always accepted.
+ */
+export function updateProduct(
+  db: Db,
+  id: number,
+  patch: { name?: string; unit?: string },
+  now: number,
+): UpdateProductResult {
+  return db.transaction(
+    (tx): UpdateProductResult => {
+      const current = tx
+        .select({ unit: products.unit })
+        .from(products)
+        .where(eq(products.id, id))
+        .get();
+      if (!current) return { ok: false, reason: "not_found" };
+
+      if (patch.unit !== undefined && patch.unit !== current.unit) {
+        const moved = tx
+          .select({ id: stockMovements.id })
+          .from(stockMovements)
+          .where(eq(stockMovements.productId, id))
+          .limit(1)
+          .get();
+        if (moved) return { ok: false, reason: "unit_locked" };
+      }
+
+      const product = tx
+        .update(products)
+        .set({ ...patch, updatedAt: now })
+        .where(eq(products.id, id))
+        .returning(productColumns)
+        .get();
+      return { ok: true, product };
+    },
+    { behavior: "immediate" },
+  );
 }
