@@ -57,3 +57,28 @@ export const products = sqliteTable(
     check("products_quantity_range", sql`${t.quantity} >= 0 AND ${t.quantity} <= 1000000000`),
   ],
 );
+
+export const stockMovements = sqliteTable(
+  "stock_movements",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    productId: integer("product_id")
+      .notNull()
+      .references(() => products.id, { onDelete: "restrict" }),
+    kind: text("kind", { enum: ["receipt", "write_off"] }).notNull(),
+    quantity: integer("quantity").notNull(),
+    note: text("note"),
+    recordedBy: integer("recorded_by")
+      .notNull()
+      .references(() => users.id, { onDelete: "restrict" }),
+    createdAt: integer("created_at").notNull(),
+  },
+  (t) => [
+    check("stock_movements_kind_valid", sql`${t.kind} IN ('receipt', 'write_off')`),
+    check(
+      "stock_movements_quantity_range",
+      sql`${t.quantity} >= 1 AND ${t.quantity} <= 1000000000`,
+    ),
+    index("stock_movements_product_id_id_idx").on(t.productId, t.id),
+  ],
+);
