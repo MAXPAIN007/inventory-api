@@ -53,7 +53,7 @@ export function createApp(db: Db, options: AppOptions): Express {
 
   // Everything mounted below this line requires a valid Session.
   app.use(authenticate(db, options.clock));
-  app.use(authRouter(db, options.config));
+  app.use(authRouter(db, options));
   app.use(notFoundHandler);
   app.use(errorHandler);
   return app;

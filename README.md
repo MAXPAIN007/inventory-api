@@ -4,8 +4,8 @@ Inventory management API for a small shop.
 
 This repository currently contains the project skeleton (server, database
 connection, automated tests and a health endpoint) and the foundation of
-authentication (`users` and `sessions` tables, default-closed routes, sign-in
-and a command that creates the first Admin). There are no business endpoints
+authentication (`users` and `sessions` tables, default-closed routes, sign-in,
+change of your own password and a command that creates the first Admin). There are no business endpoints
 yet.
 
 ## Requirements
@@ -169,7 +169,30 @@ is not case-sensitive.
 - `415 {"error":"unsupported_media_type"}` for a body that is not
   `application/json`.
 
-Password change is not implemented yet.
+### `PUT /auth/password`
+
+Requires a Session, for every Role. Body (JSON, at most 10 KB):
+`{ "currentPassword", "newPassword" }`. The new password follows the same
+rules as at account creation (12 to 128 characters, not equal to the username).
+
+- `204` with no body, and a new `sid` cookie with the same attributes as at
+  sign-in. The new password works at sign-in and the old one does not. Every
+  earlier Session of the Account ends, including the one used for the request.
+  Only the new Session exists, so the Employee stays signed in on this device.
+- `401 {"error":"unauthorized"}` without a valid Session. It is also returned
+  if, while the request runs, the Account is Deactivated or the Session of the
+  request ends or expires. Nothing changes in that case.
+- `403 {"error":"invalid_current_password"}` for a wrong current password. The
+  password and the Sessions stay as they were.
+- `400 {"error":"invalid_request"}` for an invalid body, or a new password that
+  breaks the rules. Nothing changes.
+- `409 {"error":"conflict"}` if the stored password changed after it was
+  checked (for example, a concurrent change). Nothing changes.
+- `413` and `415` as for `POST /auth/login`.
+
+Replacing the password, ending the Sessions and creating the new Session
+happen in one transaction. A failed request does not slow down or block later
+attempts: wrong current passwords are not throttled.
 
 ### `GET /auth/me`
 
