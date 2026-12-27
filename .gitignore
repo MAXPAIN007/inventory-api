@@ -1,0 +1,14 @@
+node_modules/
+dist/
+
+# Local environment files (.env.example is tracked)
+.env*
+!.env.example
+
+# Local SQLite databases and their companion files
+data/
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite*

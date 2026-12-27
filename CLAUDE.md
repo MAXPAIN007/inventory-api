@@ -39,6 +39,14 @@ We use sequential, incremental development with vertical slices at the ticket le
 - Write commit messages in English, in Conventional Commits format.
 - Name the ticket (number and slug, for example `01-register`) in the commits of that ticket.
 - Merge `dev` into `main` only when the whole project is finished and only with the user's separate permission.
+- Before starting any skeleton implementation, feature specification or ticket implementation, create and switch to the corresponding working branch from the up-to-date `dev`.
+- Do not make implementation or specification changes directly on `main` or `dev`.
+
+## Access control
+
+- Every new route requires authentication by default. Only `GET /health` and `POST /auth/login` are public.
+- Every route that creates, changes or deletes data must declare its allowed roles with `requireRole(...)`. A route without `requireRole` is open to every authenticated role.
+- Operations on the caller's own session and password (`POST /auth/logout`, `GET /auth/me`, `PUT /auth/password`) are open to all authenticated roles and do not use `requireRole`.
 
 ## Ticket workflow
 
@@ -52,3 +60,8 @@ We use sequential, incremental development with vertical slices at the ticket le
   5. Push the ticket branch.
   6. Merge the ticket branch into `dev`.
   7. Push `dev`.
+
+## Completed features
+
+- Do not read the specs and tickets of a completed feature unless the current task needs them.
+- Keep all files of a completed feature in `.scratch/`. Do not delete, move or rewrite them. A mentor reviews them.
