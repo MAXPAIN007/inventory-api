@@ -24,3 +24,13 @@
 - [ ] `GET /auth/me` returns `200` with `{ "user": { "id", "username", "role" } }` for each of the three Roles, and `401` without a Session.
 - [ ] No password or hash appears in logs or responses. The raw Session token appears only in the `Set-Cookie` header of the sign-in response, and never in a JSON response body or in logs.
 - [ ] `npm test` and `npm run typecheck` pass, and the earlier tests still pass.
+
+## Result of the manual check
+
+Checked by hand in Windows PowerShell with `npm run create-admin`:
+
+- The password and its confirmation were not displayed while typing.
+- Creating the first Admin ended with exit code 0.
+- A second run, with an `admin` Account already present, ended with exit code 1.
+- Real HTTP requests to `POST /auth/login` and `GET /auth/me` succeeded.
+- The attributes of the `sid` cookie match the specification.
