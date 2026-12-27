@@ -4,7 +4,7 @@
 
 **Blocked by:** 06 (Role checks and Account creation)
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] `PUT /users/:id/password` takes `{ "newPassword" }` and returns `204`. The new password works at sign-in and the old one does not.
 - [ ] Every Session of the target Account is deleted. Replacing the password and deleting the Sessions are one transaction.
