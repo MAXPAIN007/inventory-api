@@ -6,7 +6,7 @@ import type { Db } from "../../src/db/client.js";
 import { sessions, users } from "../../src/db/schema.js";
 
 export const NOW = 1_800_000_000_000;
-export const testConfig: Config = { port: 0, databaseFile: ":memory:", cookieSecure: false };
+export const testConfig: Config = { port: 0, databaseFile: ":memory:", cookieSecure: false, trustProxy: 0 };
 
 /** A controllable clock. Move it with `clock.now = ...`. */
 export function createClock(start = NOW): { now: number; (): number } {

@@ -7,6 +7,7 @@ describe("loadConfig", () => {
       port: 3000,
       databaseFile: "./data/inventory.db",
       cookieSecure: false,
+      trustProxy: 0,
     });
   });
 
@@ -15,6 +16,7 @@ describe("loadConfig", () => {
       port: 8080,
       databaseFile: "/tmp/x.db",
       cookieSecure: false,
+      trustProxy: 0,
     });
   });
 
@@ -60,15 +62,35 @@ describe("loadConfig", () => {
     });
   });
 
+  describe("TRUST_PROXY", () => {
+    it("is off by default", () => {
+      expect(loadConfig({}).trustProxy).toBe(0);
+    });
+
+    it("reads a whole number of proxies", () => {
+      expect(loadConfig({ TRUST_PROXY: "1" }).trustProxy).toBe(1);
+      expect(loadConfig({ TRUST_PROXY: "2" }).trustProxy).toBe(2);
+      expect(loadConfig({ TRUST_PROXY: "0" }).trustProxy).toBe(0);
+    });
+
+    it.each(["true", "-1", "1.5", "", " ", "1 ", "0x1", "99999999999999999999"])(
+      "rejects invalid value %j",
+      (value) => {
+        expect(() => loadConfig({ TRUST_PROXY: value })).toThrow(/TRUST_PROXY/);
+      },
+    );
+  });
+
   it("reports all problems together and never echoes values", () => {
     let message = "";
     try {
-      loadConfig({ PORT: "secret-port", COOKIE_SECURE: "secret-flag" });
+      loadConfig({ PORT: "secret-port", COOKIE_SECURE: "secret-flag", TRUST_PROXY: "secret-hops" });
     } catch (err) {
       message = (err as Error).message;
     }
     expect(message).toMatch(/PORT/);
     expect(message).toMatch(/COOKIE_SECURE/);
+    expect(message).toMatch(/TRUST_PROXY/);
     expect(message).not.toContain("secret");
   });
 });

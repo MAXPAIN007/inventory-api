@@ -3,6 +3,8 @@ export interface Config {
   databaseFile: string;
   /** Adds the `Secure` attribute to the Session cookie. */
   cookieSecure: boolean;
+  /** Number of trusted reverse proxies in front of the server. 0 means none. */
+  trustProxy: number;
 }
 
 const DEFAULT_PORT = 3000;
@@ -47,8 +49,18 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     }
   }
 
+  let trustProxy = 0;
+  if (env.TRUST_PROXY !== undefined) {
+    const parsed = /^\d+$/.test(env.TRUST_PROXY) ? Number(env.TRUST_PROXY) : NaN;
+    if (Number.isSafeInteger(parsed)) {
+      trustProxy = parsed;
+    } else {
+      problems.push("TRUST_PROXY must be a whole number of trusted proxies");
+    }
+  }
+
   if (problems.length > 0) {
     throw new Error(`Invalid configuration: ${problems.join("; ")}`);
   }
-  return { port, databaseFile, cookieSecure };
+  return { port, databaseFile, cookieSecure, trustProxy };
 }

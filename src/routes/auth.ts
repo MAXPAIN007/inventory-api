@@ -1,6 +1,7 @@
 import { parse, serialize } from "cookie";
 import { and, eq } from "drizzle-orm";
 import { Router, type RequestHandler } from "express";
+import { createLoginThrottle } from "../auth/login-throttle.js";
 import { PASSWORD_MAX, USERNAME_MAX } from "../auth/credentials.js";
 import { SESSION_COOKIE } from "../auth/middleware.js";
 import {
@@ -43,6 +44,7 @@ export function loginHandlers(db: Db, options: LoginOptions): RequestHandler[] {
   // Checked against when the username is unknown, so that an existing and a
   // missing Account cost about the same. Same parameters as real hashes.
   const dummyHash = dummyHashFor(options.hashing);
+  const throttle = createLoginThrottle(options.clock);
 
   const handler: RequestHandler = async (req, res) => {
     const input = parseLogin(req.body);
@@ -55,6 +57,14 @@ export function loginHandlers(db: Db, options: LoginOptions): RequestHandler[] {
     };
 
     const username = input.username.toLowerCase();
+    // Before any lookup or hashing, so a blocked attempt costs almost nothing.
+    const address = req.ip ?? "unknown";
+    const decision = throttle.begin(username, address);
+    if (!decision.allowed) {
+      res.set("Retry-After", String(decision.retryAfterSeconds));
+      res.status(429).json({ error: "too_many_attempts" });
+      return;
+    }
     const account = db.select().from(users).where(eq(users.username, username)).get();
 
     if (!account) {
@@ -97,6 +107,7 @@ export function loginHandlers(db: Db, options: LoginOptions): RequestHandler[] {
       invalid();
       return;
     }
+    throttle.reset(username, address);
 
     res.append(
       "Set-Cookie",

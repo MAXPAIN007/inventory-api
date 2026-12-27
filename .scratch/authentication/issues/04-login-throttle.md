@@ -4,7 +4,7 @@
 
 **Blocked by:** 02 (Create the first Admin, sign in and check identity)
 
-**Status:** ready-for-agent
+**Status:** done
 
 - [ ] Five failed sign-ins in a row for one username and address make the sixth attempt return `429` with `{ "error": "too_many_attempts" }` and a `Retry-After` header.
 - [ ] A blocked attempt returns `429` even with the correct password, and no password hashing is performed for it.
