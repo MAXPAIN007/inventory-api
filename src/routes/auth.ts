@@ -1,0 +1,115 @@
+import { serialize } from "cookie";
+import { and, eq } from "drizzle-orm";
+import { Router, type RequestHandler } from "express";
+import { PASSWORD_MAX, USERNAME_MAX } from "../auth/credentials.js";
+import { SESSION_COOKIE } from "../auth/middleware.js";
+import {
+  dummyHashFor,
+  verifyPassword,
+  type ScryptParams,
+} from "../auth/passwords.js";
+import { createSession, SESSION_TTL_MS } from "../auth/sessions.js";
+import type { Config } from "../config.js";
+import type { Db } from "../db/client.js";
+import { users } from "../db/schema.js";
+import { jsonBody } from "../http/json-body.js";
+
+function parseLogin(body: unknown): { username: string; password: string } | undefined {
+  if (typeof body !== "object" || body === null) return undefined;
+  const { username, password } = body as Record<string, unknown>;
+  if (typeof username !== "string" || typeof password !== "string") return undefined;
+  if (username === "" || username.length > USERNAME_MAX) return undefined;
+  if (password === "" || [...password].length > PASSWORD_MAX) return undefined;
+  return { username, password };
+}
+
+export interface LoginOptions {
+  config: Config;
+  clock: () => number;
+  hashing?: ScryptParams;
+}
+
+/** `POST /auth/login`. Public: mount it before `authenticate`. */
+export function loginHandlers(db: Db, options: LoginOptions): RequestHandler[] {
+  // Checked against when the username is unknown, so that an existing and a
+  // missing Account cost about the same. Same parameters as real hashes.
+  const dummyHash = dummyHashFor(options.hashing);
+
+  const handler: RequestHandler = async (req, res) => {
+    const input = parseLogin(req.body);
+    if (!input) {
+      res.status(400).json({ error: "invalid_request" });
+      return;
+    }
+    const invalid = (): void => {
+      res.status(401).json({ error: "invalid_credentials" });
+    };
+
+    const username = input.username.toLowerCase();
+    const account = db.select().from(users).where(eq(users.username, username)).get();
+
+    if (!account) {
+      await verifyPassword(input.password, dummyHash);
+      invalid();
+      return;
+    }
+    // A Deactivated account is checked too, so it costs the same.
+    const passwordOk = await verifyPassword(input.password, account.passwordHash);
+    if (!passwordOk || account.isActive !== 1) {
+      invalid();
+      return;
+    }
+
+    // The password check was asynchronous. Before the write, confirm in one
+    // transaction that nothing changed in the meantime.
+    const now = options.clock();
+    const signedIn = db.transaction(
+      (tx) => {
+        const current = tx
+          .select({ id: users.id, username: users.username, role: users.role })
+          .from(users)
+          .where(
+            and(
+              eq(users.id, account.id),
+              eq(users.isActive, 1),
+              eq(users.passwordHash, account.passwordHash),
+            ),
+          )
+          .get();
+        return current ? { user: current, token: createSession(tx, account.id, now) } : undefined;
+      },
+      { behavior: "immediate" },
+    );
+    if (!signedIn) {
+      invalid();
+      return;
+    }
+
+    res.append(
+      "Set-Cookie",
+      serialize(SESSION_COOKIE, signedIn.token, {
+        httpOnly: true,
+        sameSite: "strict",
+        path: "/",
+        maxAge: SESSION_TTL_MS / 1000,
+        secure: options.config.cookieSecure,
+      }),
+    );
+    // Id, username and Role are those read inside the transaction.
+    res.status(200).json({ user: signedIn.user });
+  };
+
+  return [...jsonBody, handler] as RequestHandler[];
+}
+
+/** Routes of the signed-in Employee. Mount behind `authenticate`. */
+export function authRouter(): Router {
+  const router = Router();
+
+  router.get("/auth/me", (req, res) => {
+    // `authenticate` always sets `req.auth` before this runs.
+    res.status(200).json({ user: req.auth?.user });
+  });
+
+  return router;
+}

@@ -5,9 +5,9 @@ import request from "supertest";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createApp } from "../src/app.js";
 import { createDb, type Db } from "../src/db/client.js";
-import { createClock, testConfig } from "./helpers/auth.js";
+import { createClock, testConfig, testHashing } from "./helpers/auth.js";
 
-const options = { config: testConfig, clock: createClock() };
+const options = { config: testConfig, clock: createClock(), hashing: testHashing };
 
 let db: Db | undefined;
 let tmpDir: string | undefined;

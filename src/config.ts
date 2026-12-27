@@ -1,6 +1,8 @@
 export interface Config {
   port: number;
   databaseFile: string;
+  /** Adds the `Secure` attribute to the Session cookie. */
+  cookieSecure: boolean;
 }
 
 const DEFAULT_PORT = 3000;
@@ -32,8 +34,21 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     }
   }
 
+  const production = env.NODE_ENV === "production";
+  let cookieSecure = production;
+  if (env.COOKIE_SECURE !== undefined) {
+    if (env.COOKIE_SECURE === "true" || env.COOKIE_SECURE === "false") {
+      cookieSecure = env.COOKIE_SECURE === "true";
+      if (production && !cookieSecure) {
+        problems.push("COOKIE_SECURE must not be false in production");
+      }
+    } else {
+      problems.push("COOKIE_SECURE must be true or false");
+    }
+  }
+
   if (problems.length > 0) {
     throw new Error(`Invalid configuration: ${problems.join("; ")}`);
   }
-  return { port, databaseFile };
+  return { port, databaseFile, cookieSecure };
 }

@@ -1,7 +1,10 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { eq } from "drizzle-orm";
 import type { Db } from "../db/client.js";
 import { sessions, users } from "../db/schema.js";
+
+/** A Session lasts exactly 7 days from creation. Use never extends it. */
+export const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 export type Role = "admin" | "manager" | "viewer";
 
@@ -46,4 +49,25 @@ export function findSession(db: Db, token: string, now: number): AuthContext | u
     user: { id: row.id, username: row.username, role: row.role },
     sessionId: tokenHash,
   };
+}
+
+/**
+ * Stores a new Session for an Account and returns the raw token for the cookie.
+ * Only the SHA-256 of the token is stored. `db` may be a transaction.
+ */
+export function createSession(
+  db: Pick<Db, "insert">,
+  userId: number,
+  now: number,
+): string {
+  const token = randomBytes(32).toString("base64url");
+  db.insert(sessions)
+    .values({
+      tokenHash: hashToken(token),
+      userId,
+      createdAt: now,
+      expiresAt: now + SESSION_TTL_MS,
+    })
+    .run();
+  return token;
 }

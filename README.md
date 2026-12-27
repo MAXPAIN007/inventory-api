@@ -4,8 +4,9 @@ Inventory management API for a small shop.
 
 This repository currently contains the project skeleton (server, database
 connection, automated tests and a health endpoint) and the foundation of
-authentication (`users` and `sessions` tables, default-closed routes). There
-are no business endpoints yet.
+authentication (`users` and `sessions` tables, default-closed routes, sign-in
+and a command that creates the first Admin). There are no business endpoints
+yet.
 
 ## Requirements
 
@@ -56,6 +57,7 @@ npm run dev
 | `npm run typecheck`    | Type-checks `src/` and `tests/` without emitting files. |
 | `npm run db:generate`  | Generates SQL migrations from `src/db/schema.ts`.       |
 | `npm run db:migrate`   | Applies generated migrations to the database file.      |
+| `npm run create-admin` | Creates the first Admin (see [First Admin](#first-admin)). |
 
 ### Migrations
 
@@ -67,21 +69,40 @@ you run `db:migrate` first, create `data/` yourself.
 
 ### Access
 
-Every route except `GET /health` requires a valid Session, sent in the `sid`
-cookie. A request without one gets `401 {"error":"unauthorized"}`, also for a
-path that does not exist. There is no sign-in endpoint yet.
+Every route except `GET /health` and `POST /auth/login` requires a valid
+Session, sent in the `sid` cookie. A request without one gets
+`401 {"error":"unauthorized"}`, also for a path that does not exist.
+
+### First Admin
+
+There is no public registration. Create the first Admin on the server:
+
+```sh
+npm run create-admin
+```
+
+The command applies migrations, then asks for a username and a password. The
+password is typed twice and is not shown. It needs an interactive terminal. It
+never takes the password from arguments, the environment or logs. If an `admin`
+Account already exists (even a Deactivated one), the command exits with an
+error. You can give the username as an argument: `npm run create-admin -- boss`.
+
+Username: 3 to 32 characters of `a-z`, `0-9`, `.`, `_` and `-`. Input is
+lower-cased. Password: 12 to 128 characters, and not equal to the username.
 
 ## Configuration
 
-| Variable        | Default               | Rule                           |
-| --------------- | --------------------- | ------------------------------ |
-| `PORT`          | `3000`                | Integer from 1 to 65535.       |
-| `DATABASE_FILE` | `./data/inventory.db` | Must not be empty.             |
+| Variable        | Default                                  | Rule                                                                   |
+| --------------- | ---------------------------------------- | ---------------------------------------------------------------------- |
+| `PORT`          | `3000`                                   | Integer from 1 to 65535.                                               |
+| `DATABASE_FILE` | `./data/inventory.db`                    | Must not be empty.                                                     |
+| `COOKIE_SECURE` | `true` in production, otherwise `false`  | `true` or `false`. `false` is refused when `NODE_ENV` is `production`. |
+| `NODE_ENV`      | not set                                  | Only the value `production` changes behavior (the default above).      |
 
 `.env.example` only documents these variables. **The server does not load
 `.env` files automatically.** Set the variables in your shell or process
 manager. The server validates them at startup. If a value is invalid, it
-prints the reason to stderr and exits with code 1.
+prints every problem to stderr, without the values, and exits with code 1.
 
 The database file and its SQLite companion files (`-wal`, `-shm`, `-journal`)
 are ignored by Git. The server creates the `data/` directory on start.
@@ -95,6 +116,32 @@ Checks that the server is running and the database answers a `SELECT 1`.
 - `200 {"status":"ok"}` when the database is reachable.
 - `503 {"status":"error"}` when it is not. The body never contains internal
   details. The reason is written to the server log.
+
+### `POST /auth/login`
+
+Public. Body (JSON, at most 10 KB): `{ "username", "password" }`. The username
+is not case-sensitive.
+
+- `200 {"user":{"id","username","role"}}` and a `sid` cookie. The cookie is
+  `HttpOnly`, `SameSite=Strict`, `Path=/`, lasts 604800 seconds (7 days) and
+  has `Secure` as configured. The Session ends 7 days after sign-in. Using it
+  does not extend it. The token appears only in this cookie.
+- `401 {"error":"invalid_credentials"}` for an unknown username, a wrong
+  password or a Deactivated account. The three cases look the same.
+- `400 {"error":"invalid_request"}` for a body that is invalid or has missing
+  or wrong fields.
+- `413 {"error":"payload_too_large"}` for a body over 10 KB.
+- `415 {"error":"unsupported_media_type"}` for a body that is not
+  `application/json`.
+
+Sign-out, sign-in throttling and password change are not implemented yet.
+
+### `GET /auth/me`
+
+Requires a Session, for every Role.
+
+- `200 {"user":{"id","username","role"}}`
+- `401 {"error":"unauthorized"}` without a valid Session.
 
 Unknown routes return `404 {"error":"not_found"}`. Unhandled errors return
 `500 {"error":"internal_error"}`.
