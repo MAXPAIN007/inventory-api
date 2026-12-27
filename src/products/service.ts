@@ -1,6 +1,8 @@
 import { asc, eq } from "drizzle-orm";
 import type { Db } from "../db/client.js";
 import { products, stockMovements } from "../db/schema.js";
+import { asRecord } from "../http/body.js";
+import { isStorableText } from "../http/text.js";
 
 export const SKU_MAX = 64;
 export const NAME_MAX = 200;
@@ -35,14 +37,14 @@ const length = (text: string): number => [...text].length;
 
 /** The trimmed name, or `undefined` when it breaks the rules. */
 function validName(name: unknown): string | undefined {
-  if (typeof name !== "string") return undefined;
+  if (typeof name !== "string" || !isStorableText(name)) return undefined;
   const trimmed = name.trim();
   return trimmed.length === 0 || length(trimmed) > NAME_MAX ? undefined : trimmed;
 }
 
 /** The unit as sent, or `undefined` when it breaks the rules. */
 function validUnit(unit: unknown): string | undefined {
-  if (typeof unit !== "string") return undefined;
+  if (typeof unit !== "string" || !isStorableText(unit)) return undefined;
   // Trimming is only for the emptiness check; the stored value is not changed.
   return unit.trim().length === 0 || length(unit) > UNIT_MAX ? undefined : unit;
 }
@@ -53,15 +55,13 @@ function validUnit(unit: unknown): string | undefined {
  * trimmed; the Unit of measure is kept as sent (it must not be blank).
  */
 export function parseNewProduct(body: unknown): NewProduct | undefined {
-  if (typeof body !== "object" || body === null || Array.isArray(body)) return undefined;
-  const record = body as Record<string, unknown>;
-  if (Object.keys(record).some((key) => key !== "sku" && key !== "name" && key !== "unit")) {
-    return undefined;
-  }
+  const record = asRecord(body, ["sku", "name", "unit"]);
+  if (!record) return undefined;
   const { sku, name, unit } = record;
   if (typeof sku !== "string" || typeof name !== "string" || typeof unit !== "string") {
     return undefined;
   }
+  if (!isStorableText(sku)) return undefined;
   const lowerSku = sku.toLowerCase();
   if (lowerSku.length === 0 || lowerSku !== lowerSku.trim() || length(lowerSku) > SKU_MAX) {
     return undefined;
@@ -95,9 +95,8 @@ export function getProduct(db: Db, id: number): ProductView | undefined {
  * Returns `undefined` when a rule is broken. The `sku` can never be changed.
  */
 export function parseProductPatch(body: unknown): { name?: string; unit?: string } | undefined {
-  if (typeof body !== "object" || body === null || Array.isArray(body)) return undefined;
-  const record = body as Record<string, unknown>;
-  if (Object.keys(record).some((key) => key !== "name" && key !== "unit")) return undefined;
+  const record = asRecord(body, ["name", "unit"]);
+  if (!record) return undefined;
   const patch: { name?: string; unit?: string } = {};
   if ("name" in record) {
     patch.name = validName(record.name);

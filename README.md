@@ -2,11 +2,19 @@
 
 Inventory management API for a small shop.
 
-This repository currently contains the project skeleton (server, database
-connection, automated tests and a health endpoint) and the foundation of
-authentication (`users` and `sessions` tables, default-closed routes, sign-in,
-change of your own password and a command that creates the first Admin). There are no business endpoints
-yet.
+The API has three parts:
+
+- **Authentication.** Sign-in with a username and password, server-side
+  Sessions in a cookie, three fixed Roles (`admin`, `manager`, `viewer`), and
+  Account management by an Admin.
+- **Inventory.** Products, Stock movements (Receipts and Write-offs), the
+  Movement history of a Product and the current Stock level of every Product.
+  See [Inventory](#inventory).
+- **Operations.** A health endpoint, two command-line scripts for the first
+  Admin and for a lost Admin password, and migrations that run at start.
+
+Every route except `GET /health` and `POST /auth/login` needs a Session. The
+Roles are checked by the server. See [Access](#access).
 
 ## Requirements
 
@@ -74,14 +82,49 @@ Every route except `GET /health` and `POST /auth/login` requires a valid
 Session, sent in the `sid` cookie. A request without one gets
 `401 {"error":"unauthorized"}`, also for a path that does not exist.
 
+A Session lasts 7 days from sign-in and using it does not extend it. Expired
+Sessions are refused at once. The server also deletes them from the database
+when it starts and then once an hour while it runs. A Session that has not
+expired is never deleted by this cleanup.
+
 ### Sign-in throttle
 
-After 5 failed sign-ins in a row for the same username and client address, the
-server refuses further sign-in attempts for that pair for 15 minutes. The block
-ends by itself. A successful sign-in resets the count. Attempts for an unknown
-username count in the same way. A different username, or a different address,
-is not affected. A blocked attempt gets `429` even with the correct password,
-and the server does not hash the password for it.
+Failed attempts are counted at three levels. A level that reaches its limit
+refuses further attempts for 15 minutes. The block ends by itself.
+
+| Level | Counted by | Limit | Applies to |
+| --- | --- | --- | --- |
+| Sign-in | username and client address | 5 | `POST /auth/login` |
+| Password change | Account (any address, any Session) | 5 | `PUT /auth/password` |
+| Address | client address, over all usernames and Accounts | 30 | both routes together |
+
+- The attempt that reaches the limit is still processed. The next one gets
+  `429 {"error":"too_many_attempts"}` with a `Retry-After` header in seconds.
+- A blocked attempt gets `429` even with the correct password, and the server
+  does not hash the password for it. A blocked attempt does not count against
+  the address, so one blocked Employee does not block the office.
+- Attempts for an unknown username count in the same way.
+- A successful sign-in, or a correct current password, clears the counter of
+  that username or Account. It takes back only its own attempt from the address
+  counter, so a client cannot reset the address counter by signing in to an
+  Account of its own.
+- The Account limit for a password change holds for another Session of the
+  same Account and for another address. An invalid body or a missing Session
+  is answered before any counting.
+- A different username, Account or address is not affected, unless the address
+  counter itself has been reached.
+
+Memory and CPU are bounded:
+
+- Each of the three tables (sign-in counters, password-change counters and
+  address counters, which both routes share) holds at most 10,000 entries. When a table is full, the oldest entry that is not blocked is
+  dropped. Active blocks are never dropped, so flooding the server with random
+  usernames cannot clear a block. If every entry is blocked, a new key is
+  refused with `429` until the first block ends.
+- Hashing a password with scrypt needs about 128 MiB. At most 2 hashing
+  operations run at the same time, and at most 64 more wait. Another request
+  that needs hashing gets `503 {"error":"service_busy"}` with
+  `Retry-After: 1`.
 
 The counters live in process memory. They are lost on restart and are not
 shared between several server processes. Expired blocks and old failures are
@@ -160,7 +203,52 @@ prints every problem to stderr, without the values, and exits with code 1.
 The database file and its SQLite companion files (`-wal`, `-shm`, `-journal`)
 are ignored by Git. The server creates the `data/` directory on start.
 
+### Secure configuration
+
+For local development nothing is needed: the server runs over HTTP, and the
+Session cookie has no `Secure` attribute. At start the server prints a warning
+for each setting below that is easy to get wrong. A warning is not an error and
+never contains a value from the environment.
+
+For production:
+
+1. Set `NODE_ENV=production`. The Session cookie then has the `Secure`
+   attribute and the browser sends it only over HTTPS. Serve the API over HTTPS
+   at the reverse proxy. Without `NODE_ENV=production` (and without
+   `COOKIE_SECURE=true`) the server warns that cookies are sent without
+   `Secure`.
+2. If a reverse proxy sits in front of the server, set `TRUST_PROXY` to the
+   number of proxies. The proxy must add the real client address at the end of
+   `X-Forwarded-For` (for example `proxy_set_header X-Forwarded-For
+   $proxy_add_x_forwarded_for;` in nginx). In production without `TRUST_PROXY`
+   the server warns that every client may appear to share the proxy address.
+3. Let only the proxy reach the port of the server (bind to a private
+   interface or use a firewall rule). If a client can reach the server
+   directly, it can forge `X-Forwarded-For` and avoid the sign-in limits. When
+   `TRUST_PROXY` is set the server warns about this.
+4. Run one server process per database file. The sign-in counters are not
+   shared between processes.
+
 ## API
+
+### Rules for every route
+
+- A JSON body is at most 10 KB: `413 {"error":"payload_too_large"}` for a
+  larger one. The content type must be `application/json`:
+  `415 {"error":"unsupported_media_type"}` for another one.
+- A body that is not valid JSON, is not an object, has a missing or wrong field,
+  or has a field the route does not know is `400 {"error":"invalid_request"}`.
+  An unknown field is never ignored, so a client cannot send a field such as
+  `isAdmin` and have it silently dropped.
+- The Role of the caller is checked before the body is read.
+- Error bodies are always `{"error":"<code>"}`. Some add a field, for example
+  `available`.
+- `503 {"error":"service_busy"}` with `Retry-After: 1` means that the request
+  changed nothing and may be repeated: another connection held the database
+  write lock for longer than the server waits (5 seconds), or the queue for
+  password hashing is full. Other errors of the database are
+  `500 {"error":"internal_error"}`.
+- Unknown routes return `404 {"error":"not_found"}` for a signed-in caller.
 
 ### `GET /health`
 
@@ -182,13 +270,24 @@ is not case-sensitive.
 - `401 {"error":"invalid_credentials"}` for an unknown username, a wrong
   password or a Deactivated account. The three cases look the same.
 - `429 {"error":"too_many_attempts"}` and a `Retry-After` header (seconds) when
-  the same username and client address have failed 5 times in a row. See
+  the same username and client address have failed 5 times in a row, or the
+  client address has failed 30 times over all usernames. See
   [Sign-in throttle](#sign-in-throttle).
-- `400 {"error":"invalid_request"}` for a body that is invalid or has missing
-  or wrong fields.
+- `400 {"error":"invalid_request"}` for a body that is invalid, has missing or
+  wrong fields, or has a field other than `username` and `password`.
+- `503 {"error":"service_busy"}` when the queue for password hashing is full.
 - `413 {"error":"payload_too_large"}` for a body over 10 KB.
 - `415 {"error":"unsupported_media_type"}` for a body that is not
   `application/json`.
+
+### `POST /auth/logout`
+
+Requires a Session, for every Role. It takes no body.
+
+- `204` with no body. The Session of the request is deleted, and a `Set-Cookie`
+  clears the `sid` cookie with the same attributes as at sign-in. Other Sessions
+  of the Account stay.
+- `401 {"error":"unauthorized"}` without a valid Session.
 
 ### `PUT /auth/password`
 
@@ -204,16 +303,24 @@ rules as at account creation (12 to 128 characters, not equal to the username).
   if, while the request runs, the Account is Deactivated or the Session of the
   request ends or expires. Nothing changes in that case.
 - `403 {"error":"invalid_current_password"}` for a wrong current password. The
-  password and the Sessions stay as they were.
-- `400 {"error":"invalid_request"}` for an invalid body, or a new password that
-  breaks the rules. Nothing changes.
+  password and the Sessions stay as they were. The attempt counts against the
+  limits in [Sign-in throttle](#sign-in-throttle).
+- `400 {"error":"invalid_request"}` for an invalid body, a field other than
+  `currentPassword` and `newPassword`, or a new password that breaks the rules.
+  Nothing changes. The body is checked before the current password, so a wrong
+  current password together with a new password that breaks the rules gets
+  `400`, not `403`. Such a request is not counted as a failed attempt.
+- `429 {"error":"too_many_attempts"}` with `Retry-After` after 5 wrong current
+  passwords for the Account, or 30 failures from the client address. It holds
+  for any Session of the Account and any address. The password is not checked
+  while it lasts, even if it is correct.
+- `503 {"error":"service_busy"}` when the queue for password hashing is full.
 - `409 {"error":"conflict"}` if the stored password changed after it was
   checked (for example, a concurrent change). Nothing changes.
 - `413` and `415` as for `POST /auth/login`.
 
 Replacing the password, ending the Sessions and creating the new Session
-happen in one transaction. A failed request does not slow down or block later
-attempts: wrong current passwords are not throttled.
+happen in one transaction.
 
 ### `GET /auth/me`
 
@@ -229,8 +336,11 @@ Admin only. Body (JSON, at most 10 KB): `{ "username", "password", "role" }`.
 
 - `201` with the Account: `{"id","username","role","isActive","createdAt","updatedAt"}`.
   Times are milliseconds since the Unix epoch. The password hash is never shown.
-- `400 {"error":"invalid_request"}` for an invalid body, an unknown Role or a
-  username or password that breaks the rules.
+- `400 {"error":"invalid_request"}` for an invalid body, a field other than
+  `username`, `password` and `role`, an unknown Role or a username or password
+  that breaks the rules.
+- `503 {"error":"service_busy"}` when the queue for password hashing is full or
+  the database stays locked. Nothing is created.
 - `409 {"error":"username_taken"}` if the username exists in any letter case.
 - `401` without a Session. `403 {"error":"forbidden"}` for `manager` and `viewer`.
 - `413` and `415` as for `POST /auth/login`.
@@ -242,8 +352,39 @@ order, with no pagination. `GET /users/:id` returns `200` with one Account, or
 `404 {"error":"not_found"}` for an id that does not exist or is not a whole
 number. `401` and `403` as for `POST /users`.
 
-Unknown routes return `404 {"error":"not_found"}`. Unhandled errors return
-`500 {"error":"internal_error"}`.
+### `PATCH /users/:id`
+
+Admin only. Body: `role` and/or `isActive`, at least one, nothing else.
+
+- `200` with the Account. A change of Role or status applies to the next
+  request of that Account, without a new sign-in. Deactivating an Account
+  (`"isActive": false`) deletes all its Sessions in the same transaction.
+- `400 {"error":"invalid_request"}` for an empty body, an unknown field, an
+  unknown Role or a value of the wrong type.
+- `403 {"error":"cannot_modify_self"}` when the id is the caller's own. An
+  Admin changes their own password through `PUT /auth/password`.
+- `404 {"error":"not_found"}` for an id that does not exist or is not a whole
+  number.
+- `409 {"error":"last_admin"}` for a change that would leave no active Admin.
+  The check and the write are one transaction, so two Admins cannot remove each
+  other at the same time.
+- `401` without a Session. `403 {"error":"forbidden"}` for `manager` and
+  `viewer`. `413` and `415` as for `POST /auth/login`.
+
+### `PUT /users/:id/password`
+
+Admin only. Body: `{ "newPassword" }` and nothing else. The password follows
+the rules of `PUT /auth/password`, with the username of the target Account.
+
+- `204` with no body. The password is replaced and all Sessions of the target
+  Account are deleted in one transaction. It does not change the Role or the
+  status, so a Deactivated Account stays Deactivated.
+- `400 {"error":"invalid_request"}` for an invalid body, an unknown field or a
+  password that breaks the rules.
+- `403 {"error":"cannot_modify_self"}` for the caller's own id.
+- `404 {"error":"not_found"}` as for `PATCH /users/:id`.
+- `401` without a Session. `403 {"error":"forbidden"}` for `manager` and
+  `viewer`. `413`, `415` and `503` as above.
 
 ## Inventory
 
@@ -254,7 +395,12 @@ Session gets `401 {"error":"unauthorized"}`. Times are milliseconds since the
 Unix epoch. A route that takes a body accepts JSON of at most 10 KB:
 `413 {"error":"payload_too_large"}` for a larger body and
 `415 {"error":"unsupported_media_type"}` for another content type. An unknown
-field in a body is `400 {"error":"invalid_request"}`.
+field in a body is `400 {"error":"invalid_request"}`. So is a text field (`sku`,
+`name`, `unit`, `note`) that holds a NUL character or a lone surrogate (text that
+is not valid Unicode). Every other valid value is stored exactly as sent
+(except the trimmed name and the lower-cased SKU), including emoji, new lines
+and spaces. A request refused with `503 {"error":"service_busy"}` changed
+nothing and may be repeated.
 
 A Product id in a path must be a positive whole number. Any other value, and an
 id that does not exist, gives `404 {"error":"not_found"}`.

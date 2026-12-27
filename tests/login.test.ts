@@ -286,7 +286,11 @@ describe("POST /auth/login request validation", () => {
     const ok = await request(app)
       .post("/auth/login")
       .send({ username: "alice", password: "x", pad: "a".repeat(9 * 1024) });
-    expect(ok.status).toBe(401); // read and checked, not rejected for size
+    // Not rejected for size (that would be 413): the body is read and parsed.
+    // The padding is an unknown field, so the answer is 400 invalid_request. That
+    // is all this proves about the 9 KB body. The 11 KB body below is the limit.
+    expect(ok.status).toBe(400);
+    expect(ok.body).toEqual({ error: "invalid_request" });
 
     const big = await request(app)
       .post("/auth/login")

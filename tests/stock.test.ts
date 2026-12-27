@@ -1,25 +1,10 @@
 import request from "supertest";
 import { describe, expect, it } from "vitest";
-import { createApp } from "../src/app.js";
-import {
-  createClock,
-  insertAccount,
-  insertSession,
-  testConfig,
-  testHashing,
-} from "./helpers/auth.js";
-import { createTestDb } from "./helpers/db.js";
-
-type R = "admin" | "manager" | "viewer";
+import { createTestApp, type TestRole } from "./helpers/app.js";
 
 function setup() {
-  const db = createTestDb();
-  const app = createApp(db, { config: testConfig, clock: createClock(), hashing: testHashing });
-  const ids: Record<string, number> = {};
-  const cookieFor = (role: R) => {
-    ids[role] ??= insertAccount(db, { username: role, role });
-    return `sid=${insertSession(db, ids[role])}`;
-  };
+  const ctx = createTestApp();
+  const { app, cookieFor } = ctx;
   const create = async (sku: string, name = sku, unit = "pcs") => {
     const res = await request(app)
       .post("/products")
@@ -30,7 +15,7 @@ function setup() {
   };
   const move = (id: number, path: "receipts" | "write-offs", quantity: number) =>
     request(app).post(`/products/${id}/${path}`).set("Cookie", cookieFor("manager")).send({ quantity });
-  const stock = (role: R = "viewer") => request(app).get("/stock").set("Cookie", cookieFor(role));
+  const stock = (role: TestRole = "viewer") => request(app).get("/stock").set("Cookie", cookieFor(role));
   return { app, create, move, stock, cookieFor };
 }
 

@@ -14,6 +14,7 @@ import type { Role } from "../auth/sessions.js";
 import type { Db } from "../db/client.js";
 import { users } from "../db/schema.js";
 import { jsonBody } from "../http/json-body.js";
+import { asRecord } from "../http/body.js";
 import { parseId } from "../http/ids.js";
 
 const ROLES: readonly Role[] = ["admin", "manager", "viewer"];
@@ -26,8 +27,9 @@ export interface UsersOptions {
 function parseNewAccount(
   body: unknown,
 ): { username: string; password: string; role: Role } | undefined {
-  if (typeof body !== "object" || body === null) return undefined;
-  const { username, password, role } = body as Record<string, unknown>;
+  const record = asRecord(body, ["username", "password", "role"]);
+  if (!record) return undefined;
+  const { username, password, role } = record;
   if (typeof username !== "string" || typeof password !== "string") return undefined;
   if (typeof role !== "string" || !ROLES.includes(role as Role)) return undefined;
   // Cheap bounds first, so oversize input is never hashed.
@@ -40,9 +42,8 @@ function parseNewAccount(
 }
 
 function parsePatch(body: unknown): { role?: Role; isActive?: boolean } | undefined {
-  if (typeof body !== "object" || body === null || Array.isArray(body)) return undefined;
-  const record = body as Record<string, unknown>;
-  if (Object.keys(record).some((key) => key !== "role" && key !== "isActive")) return undefined;
+  const record = asRecord(body, ["role", "isActive"]);
+  if (!record) return undefined;
   const patch: { role?: Role; isActive?: boolean } = {};
   if ("role" in record) {
     if (typeof record.role !== "string" || !ROLES.includes(record.role as Role)) return undefined;
@@ -99,10 +100,7 @@ function resetPasswordHandlers(db: Db, options: UsersOptions): RequestHandler[] 
       res.status(403).json({ error: "cannot_modify_self" });
       return;
     }
-    const newPassword =
-      typeof req.body === "object" && req.body !== null
-        ? (req.body as Record<string, unknown>).newPassword
-        : undefined;
+    const newPassword = asRecord(req.body, ["newPassword"])?.newPassword;
     // Cheap bound first, so oversize input is never hashed.
     const rules =
       typeof newPassword === "string" && [...newPassword].length <= PASSWORD_MAX

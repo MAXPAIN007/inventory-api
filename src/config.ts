@@ -64,3 +64,36 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   }
   return { port, databaseFile, cookieSecure, trustProxy };
 }
+
+/**
+ * Warnings to print once at start, for settings that are legal but easy to get
+ * wrong. They only describe the setting. They never contain a value from the
+ * environment, so nothing private reaches the log. Local development over HTTP
+ * keeps working: a warning is not an error.
+ */
+export function startupWarnings(
+  config: Config,
+  env: Record<string, string | undefined>,
+): string[] {
+  const warnings: string[] = [];
+  if (!config.cookieSecure) {
+    warnings.push(
+      "Session cookies are sent without the Secure attribute. This is fine for local development " +
+        "over HTTP. In production serve the API over HTTPS and set NODE_ENV=production.",
+    );
+  }
+  if (config.trustProxy > 0) {
+    warnings.push(
+      `TRUST_PROXY=${config.trustProxy}: the client address is read from X-Forwarded-For, counting ` +
+        `${config.trustProxy} proxy hop(s) from the end. Let only your reverse proxy reach this port. ` +
+        "Otherwise a client can forge its address and avoid the sign-in limits.",
+    );
+  } else if (env.NODE_ENV === "production") {
+    warnings.push(
+      "TRUST_PROXY is not set. If a reverse proxy sits in front of this server, every client " +
+        "appears to share the proxy address, and failed sign-ins of a few people can block everyone. " +
+        "Set TRUST_PROXY to the number of proxies.",
+    );
+  }
+  return warnings;
+}

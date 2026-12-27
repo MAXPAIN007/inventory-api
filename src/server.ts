@@ -1,5 +1,6 @@
 import { createApp } from "./app.js";
-import { loadConfig, type Config } from "./config.js";
+import { startSessionCleanup } from "./auth/session-cleanup.js";
+import { loadConfig, startupWarnings, type Config } from "./config.js";
 import type { Db } from "./db/client.js";
 import { openServerDb } from "./db/open.js";
 
@@ -17,6 +18,8 @@ try {
   process.exit(1);
 }
 
+for (const warning of startupWarnings(config, process.env)) console.warn(`warning: ${warning}`);
+
 let db: Db;
 try {
   db = openServerDb(config.databaseFile, Date.now);
@@ -27,6 +30,8 @@ try {
 }
 
 const server = createApp(db, { config, clock: Date.now }).listen(config.port);
+// Deletes expired Sessions while the server runs. Stopped before the database closes.
+const sessionCleanup = startSessionCleanup(db, Date.now);
 server.on("listening", () => {
   console.log(`inventory-api listening on port ${config.port}`);
 });
@@ -34,6 +39,7 @@ server.on("listening", () => {
 let shuttingDown = false;
 
 function closeDb(): boolean {
+  sessionCleanup.stop();
   try {
     db.$client.close();
     return true;

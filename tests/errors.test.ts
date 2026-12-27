@@ -2,6 +2,7 @@ import express from "express";
 import request from "supertest";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createApp, errorHandler, notFoundHandler } from "../src/app.js";
+import { ServerBusyError } from "../src/auth/concurrency.js";
 import { createDb, type Db } from "../src/db/client.js";
 import {
   createClock,
@@ -60,5 +61,58 @@ describe("error handling", () => {
     expect(res.text).not.toContain("private");
     expect(logged).toHaveBeenCalledTimes(1);
     expect(logged.mock.calls[0]?.join(" ")).not.toContain("\n    at ");
+  });
+});
+
+describe("busy server", () => {
+  function appThrowing(err: unknown) {
+    const app = express();
+    app.get("/x", () => {
+      throw err;
+    });
+    app.use(errorHandler);
+    return app;
+  }
+
+  function sqliteError(code: string): Error {
+    return Object.assign(new Error("database is locked"), { code });
+  }
+
+  it.each(["SQLITE_BUSY", "SQLITE_BUSY_SNAPSHOT"])(
+    "answers 503 with Retry-After for %s",
+    async (code) => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const res = await request(appThrowing(sqliteError(code))).get("/x");
+      expect(res.status).toBe(503);
+      expect(res.headers["retry-after"]).toBe("1");
+      expect(res.body).toEqual({ error: "service_busy" });
+    },
+  );
+
+  it("answers 503 with Retry-After when the password hashing queue is full", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const res = await request(appThrowing(new ServerBusyError())).get("/x");
+    expect(res.status).toBe(503);
+    expect(res.headers["retry-after"]).toBe("1");
+    expect(res.body).toEqual({ error: "service_busy" });
+  });
+
+  it.each(["SQLITE_CONSTRAINT_UNIQUE", "SQLITE_CORRUPT", "SQLITE_LOCKED", "SQLITE_IOERR"])(
+    "does not hide %s behind 503",
+    async (code) => {
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const res = await request(appThrowing(sqliteError(code))).get("/x");
+      expect(res.status).toBe(500);
+      expect(res.headers["retry-after"]).toBeUndefined();
+      expect(res.body).toEqual({ error: "internal_error" });
+    },
+  );
+
+  it("does not treat a message or a plain string as busy", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    for (const err of [new Error("SQLITE_BUSY"), "SQLITE_BUSY"]) {
+      const res = await request(appThrowing(err)).get("/x");
+      expect(res.status).toBe(500);
+    }
   });
 });

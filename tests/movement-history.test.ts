@@ -1,35 +1,14 @@
+import { eq } from "drizzle-orm";
 import request from "supertest";
 import { describe, expect, it } from "vitest";
-import { createApp } from "../src/app.js";
-import { products, users } from "../src/db/schema.js";
-import { eq } from "drizzle-orm";
-import {
-  createClock,
-  insertAccount,
-  insertSession,
-  NOW,
-  testConfig,
-  testHashing,
-} from "./helpers/auth.js";
-import { createTestDb } from "./helpers/db.js";
-
-type R = "admin" | "manager" | "viewer";
+import { users } from "../src/db/schema.js";
+import { NOW } from "./helpers/auth.js";
+import { createTestApp, insertProduct } from "./helpers/app.js";
 
 function setup() {
-  const db = createTestDb();
-  const clock = createClock();
-  const app = createApp(db, { config: testConfig, clock, hashing: testHashing });
-  const ids: Record<string, number> = {};
-  const cookieFor = (name: string, role: R = "manager") => {
-    ids[name] ??= insertAccount(db, { username: name, role });
-    return `sid=${insertSession(db, ids[name])}`;
-  };
-  const newProduct = (sku: string) =>
-    db
-      .insert(products)
-      .values({ sku, name: sku, unit: "pcs", createdAt: NOW, updatedAt: NOW })
-      .returning({ id: products.id })
-      .get().id;
+  const ctx = createTestApp();
+  const { app, cookieFor } = ctx;
+  const newProduct = (sku: string) => insertProduct(ctx.db, { sku, name: sku });
   const record = (cookie: string, productId: number, path: "receipts" | "write-offs", quantity: number, note?: string) =>
     request(app)
       .post(`/products/${productId}/${path}`)
@@ -38,7 +17,7 @@ function setup() {
       .expect(201);
   const history = (cookie: string, productId: number | string, query = "") =>
     request(app).get(`/products/${productId}/movements${query}`).set("Cookie", cookie);
-  return { db, clock, app, ids, cookieFor, newProduct, record, history };
+  return { ...ctx, newProduct, record, history, ids: ctx.accounts };
 }
 
 describe("GET /products/:id/movements", () => {
@@ -52,10 +31,10 @@ describe("GET /products/:id/movements", () => {
     const { cookieFor, newProduct, record, history, ids, clock } = setup();
     const p = newProduct("a-1");
     clock.now = NOW + 1;
-    await record(cookieFor("ann"), p, "receipts", 10, "inv-1");
+    await record(cookieFor("manager", "ann"), p, "receipts", 10, "inv-1");
     clock.now = NOW + 2;
-    await record(cookieFor("bob", "admin"), p, "write-offs", 3);
-    const res = await history(cookieFor("vic", "viewer"), p).expect(200);
+    await record(cookieFor("admin", "bob"), p, "write-offs", 3);
+    const res = await history(cookieFor("viewer", "vic"), p).expect(200);
     expect(res.body).toEqual({
       items: [
         {
@@ -83,7 +62,7 @@ describe("GET /products/:id/movements", () => {
 
   it("returns an empty list and total 0 for a Product with no movements", async () => {
     const { cookieFor, newProduct, history } = setup();
-    const res = await history(cookieFor("vic", "viewer"), newProduct("a-1")).expect(200);
+    const res = await history(cookieFor("viewer", "vic"), newProduct("a-1")).expect(200);
     expect(res.body).toEqual({ items: [], total: 0 });
   });
 
@@ -91,7 +70,7 @@ describe("GET /products/:id/movements", () => {
     const { cookieFor, newProduct, record, history } = setup();
     const a = newProduct("a-1");
     const b = newProduct("b-1");
-    const cookie = cookieFor("ann");
+    const cookie = cookieFor("manager", "ann");
     await record(cookie, a, "receipts", 1);
     await record(cookie, b, "receipts", 2);
     await record(cookie, b, "receipts", 3);
@@ -103,9 +82,9 @@ describe("GET /products/:id/movements", () => {
   it("still shows a recorder whose Account was later deactivated", async () => {
     const { db, cookieFor, newProduct, record, history, ids } = setup();
     const p = newProduct("a-1");
-    await record(cookieFor("ann"), p, "receipts", 1);
+    await record(cookieFor("manager", "ann"), p, "receipts", 1);
     db.update(users).set({ isActive: 0 }).where(eq(users.id, ids.ann!)).run();
-    const res = await history(cookieFor("vic", "viewer"), p).expect(200);
+    const res = await history(cookieFor("viewer", "vic"), p).expect(200);
     expect(res.body.items[0].recordedBy).toEqual({ id: ids.ann, username: "ann" });
   });
 
@@ -113,7 +92,7 @@ describe("GET /products/:id/movements", () => {
     async function withMovements(count: number) {
       const ctx = setup();
       const p = ctx.newProduct("a-1");
-      const cookie = ctx.cookieFor("ann");
+      const cookie = ctx.cookieFor("manager", "ann");
       for (let i = 1; i <= count; i++) await ctx.record(cookie, p, "receipts", i);
       return { ...ctx, p, cookie };
     }
@@ -171,7 +150,7 @@ describe("GET /products/:id/movements", () => {
     "answers 404 for the Product id %s",
     async (id) => {
       const { cookieFor, history } = setup();
-      const res = await history(cookieFor("vic", "viewer"), id).expect(404);
+      const res = await history(cookieFor("viewer", "vic"), id).expect(404);
       expect(res.body).toEqual({ error: "not_found" });
     },
   );

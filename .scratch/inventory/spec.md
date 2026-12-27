@@ -163,3 +163,12 @@ Further test decisions:
 - The tickets are in `.scratch/inventory/issues/`, numbered 01 to 06 in a linear chain. Each ticket can be checked with an API request.
 - Approved by the user in the spec review (decisions made without a direct answer during the grilling): SKU with surrounding whitespace is rejected and not trimmed; names are 1 to 200 characters and not unique; an empty note is stored as `null`; a receipt or write-off returns the movement together with the new Stock level; a non-numeric or non-positive Product id returns `404`; `ON DELETE RESTRICT` on both foreign keys of `stock_movements`.
 - Approved by the user during the grilling: the six-ticket order, the empty `PATCH` returning `400 invalid_request`, and the use of a SQLite trigger for the rollback tests, and the rule that only an actual change of the Unit of measure is refused after the first movement. Implementation details are left to the tickets.
+
+## Amendments after the final review
+
+Approved by the user after the final code review of the whole project. The earlier text above is kept as it was. Where the two disagree, this section is the current rule.
+
+1. **Text fields.** `sku`, `name`, `unit` and `note` must not contain a NUL character or a lone surrogate (text that is not valid Unicode). Such a value returns `400 invalid_request` and changes nothing. Every other valid value is stored as before: the unit and the note as sent (including emoji, new lines and surrounding spaces), the name trimmed and the SKU lower-cased.
+2. **Unknown fields.** The rule "unknown fields return `400`" now holds for every JSON body endpoint of the API, including Authentication.
+3. **Busy database.** A write that cannot take the SQLite write lock in time answers `503` with `{ "error": "service_busy" }` and `Retry-After: 1`. Nothing was written: the transaction had not started, so no Stock level or movement is half changed. Other database errors stay `500`.
+4. **Tests.** The test "rolls back the movement when the Stock level update fails" is renamed to what it shows: a failed update leaves no movement. The proof of the transaction is the insert-failure tests of the Receipt and the Write-off, where the Stock level is already changed when the insert fails. The Inventory tests share one setup helper.

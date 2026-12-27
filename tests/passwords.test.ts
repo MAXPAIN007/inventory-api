@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dummyHashFor, hashPassword, verifyPassword } from "../src/auth/passwords.js";
+import { hashPassword, verifyPassword } from "../src/auth/passwords.js";
 
 describe("password hashing with production parameters", () => {
   it("hashes and checks for real, and the stored string carries the parameters", async () => {
@@ -18,17 +18,7 @@ describe("password hashing with production parameters", () => {
   }, 30_000);
 });
 
-describe("dummy hash", () => {
-  it("is a valid production-parameter hash that no password matches", async () => {
-    const dummy = dummyHashFor();
-    expect(dummy.split("$").slice(0, 4)).toEqual(["scrypt", "131072", "8", "1"]);
-    expect(await verifyPassword("some password to try", dummy)).toBe(false);
-  }, 30_000);
-
-  it("follows the override parameters", () => {
-    expect(dummyHashFor({ N: 16, r: 1, p: 1 }).startsWith("scrypt$16$1$1$")).toBe(true);
-  });
-});
+// The dummy hash for an unknown username is tested in dummy-hash.test.ts.
 
 describe("password hashing with cheap parameters", () => {
   const cheap = { N: 16, r: 1, p: 1 };

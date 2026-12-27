@@ -1,44 +1,23 @@
 import { eq } from "drizzle-orm";
 import request from "supertest";
 import { describe, expect, it } from "vitest";
-import { createApp } from "../src/app.js";
 import { products, stockMovements } from "../src/db/schema.js";
-import {
-  createClock,
-  insertAccount,
-  insertSession,
-  NOW,
-  testConfig,
-  testHashing,
-} from "./helpers/auth.js";
-import { createTestDb } from "./helpers/db.js";
-
-type R = "admin" | "manager" | "viewer";
+import { NOW } from "./helpers/auth.js";
+import { createTestApp, insertProduct } from "./helpers/app.js";
 
 function setup() {
-  const db = createTestDb();
-  const clock = createClock();
-  const app = createApp(db, { config: testConfig, clock, hashing: testHashing });
-  const ids: Record<string, number> = {};
-  const cookieFor = (role: R) => {
-    ids[role] ??= insertAccount(db, { username: role, role });
-    return `sid=${insertSession(db, ids[role])}`;
-  };
-  const productId = db
-    .insert(products)
-    .values({ sku: "a-1", name: "Widget", unit: "pcs", createdAt: NOW, updatedAt: NOW })
-    .returning({ id: products.id })
-    .get().id;
-  const row = () => db.select().from(products).where(eq(products.id, productId)).get()!;
+  const ctx = createTestApp();
+  const productId = insertProduct(ctx.db);
+  const row = () => ctx.db.select().from(products).where(eq(products.id, productId)).get()!;
   const patch = (cookie: string, body: unknown, id: number | string = productId) =>
-    request(app).patch(`/products/${id}`).set("Cookie", cookie).send(body as never);
+    request(ctx.app).patch(`/products/${id}`).set("Cookie", cookie).send(body as never);
   const receipt = (quantity: number) =>
-    request(app)
+    request(ctx.app)
       .post(`/products/${productId}/receipts`)
-      .set("Cookie", cookieFor("manager"))
+      .set("Cookie", ctx.cookieFor("manager"))
       .send({ quantity })
       .expect(201);
-  return { db, clock, app, cookieFor, productId, row, patch, receipt };
+  return { ...ctx, productId, row, patch, receipt };
 }
 
 describe("access control of PATCH /products/:id", () => {

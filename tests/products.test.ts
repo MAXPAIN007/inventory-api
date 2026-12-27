@@ -1,24 +1,11 @@
 import request from "supertest";
 import { describe, expect, it } from "vitest";
-import { createApp } from "../src/app.js";
 import { products } from "../src/db/schema.js";
-import {
-  createClock,
-  insertAccount,
-  insertSession,
-  NOW,
-  testConfig,
-  testHashing,
-} from "./helpers/auth.js";
-import { createTestDb } from "./helpers/db.js";
+import { NOW } from "./helpers/auth.js";
+import { createTestApp } from "./helpers/app.js";
 
 function setup() {
-  const db = createTestDb();
-  const clock = createClock();
-  const app = createApp(db, { config: testConfig, clock, hashing: testHashing });
-  const cookieFor = (role: "admin" | "manager" | "viewer") =>
-    `sid=${insertSession(db, insertAccount(db, { username: role, role }))}`;
-  return { db, clock, app, cookieFor };
+  return createTestApp();
 }
 
 const valid = { sku: "ab-1", name: "Widget", unit: "pcs" };

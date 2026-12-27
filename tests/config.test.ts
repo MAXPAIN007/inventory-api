@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { loadConfig } from "../src/config.js";
+import { loadConfig, startupWarnings } from "../src/config.js";
 
 describe("loadConfig", () => {
   it("uses defaults when no variables are set", () => {
@@ -92,5 +92,63 @@ describe("loadConfig", () => {
     expect(message).toMatch(/COOKIE_SECURE/);
     expect(message).toMatch(/TRUST_PROXY/);
     expect(message).not.toContain("secret");
+  });
+});
+
+describe("startupWarnings", () => {
+  const secureProxyless = { port: 3000, databaseFile: "x.db", cookieSecure: true, trustProxy: 0 };
+
+  it("is silent when cookies are Secure, no proxy is declared and it is not production", () => {
+    expect(startupWarnings(secureProxyless, {})).toEqual([]);
+  });
+
+  it("warns that cookies are sent without Secure, and says local development is fine", () => {
+    const warnings = startupWarnings({ ...secureProxyless, cookieSecure: false }, {});
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toMatch(/Secure/);
+    expect(warnings[0]).toMatch(/local development/);
+    expect(warnings[0]).toMatch(/NODE_ENV=production/);
+  });
+
+  it("warns when TRUST_PROXY is set, with the number, and about forged addresses", () => {
+    const warnings = startupWarnings({ ...secureProxyless, trustProxy: 2 }, {});
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toMatch(/TRUST_PROXY=2/);
+    expect(warnings[0]).toMatch(/forge/);
+  });
+
+  it("warns in production when no proxy is declared", () => {
+    const warnings = startupWarnings(secureProxyless, { NODE_ENV: "production" });
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toMatch(/TRUST_PROXY is not set/);
+    expect(warnings[0]).toMatch(/share the proxy address/);
+  });
+
+  it("gives every warning that applies, and none twice", () => {
+    const warnings = startupWarnings(
+      { ...secureProxyless, cookieSecure: false, trustProxy: 1 },
+      { NODE_ENV: "development" },
+    );
+    expect(warnings).toHaveLength(2);
+  });
+
+  it("never prints a value from the environment, even when every warning applies", () => {
+    const env = { NODE_ENV: "production", COOKIE_SECRET: "super-secret-value" };
+    const all = startupWarnings({ ...secureProxyless, cookieSecure: false, trustProxy: 3 }, env);
+    expect(all).toHaveLength(2); // not Secure, and TRUST_PROXY set (the "not set" warning is excluded)
+    expect(all.join(" ")).not.toContain("super-secret-value");
+    expect(all.join(" ")).toMatch(/TRUST_PROXY=3/);
+  });
+
+  it("never prints a value from the environment", () => {
+    const env = {
+      NODE_ENV: "production",
+      COOKIE_SECRET: "super-secret-value",
+      DATABASE_FILE: "C:\\secret\\path.db",
+    };
+    const text = startupWarnings({ ...secureProxyless, databaseFile: env.DATABASE_FILE }, env).join("\n");
+    expect(text).not.toContain("super-secret-value");
+    expect(text).not.toContain("secret");
+    expect(text).not.toContain("C:");
   });
 });
