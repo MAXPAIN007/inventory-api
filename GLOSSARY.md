@@ -1,6 +1,6 @@
 # Inventory API
 
-Inventory management API for a small shop. Warehouse employees use it to view stock and record stock movements. This glossary covers access control; inventory terms are added when the Inventory topic is grilled.
+Inventory management API for a small shop. Warehouse employees use it to view stock and record stock movements. This glossary covers access control and inventory.
 
 ## Language
 
@@ -43,3 +43,37 @@ _Avoid_: Authenticate (as an action name), log on
 **Sign out**:
 Ending the current Session on the Employee's own request.
 _Avoid_: Revoke (revoking is done by the system or an Admin, not by sign-out)
+
+## Inventory
+
+**Product**:
+An item the shop keeps in the warehouse. It has a name, a SKU, a Unit of measure and a Stock level. A Product is never deleted, because Stock movements refer to it. Admins and Managers create Products; only an Admin changes them.
+_Avoid_: Item, inventory item, good, article
+
+**SKU**:
+The unique code that identifies a Product (Ukrainian: артикул). It is unique without regard to case, stored in lower case, and never changes after the Product is created.
+_Avoid_: Article, product code, part number
+
+**Unit of measure**:
+The short text label that says what one unit of a Product is, for example `pcs`, `kg` or `box`. It is only a label; it does not change any rule. It cannot be changed after the Product has its first Stock movement.
+_Avoid_: UoM, measure, unit type
+
+**Stock level**:
+The whole number of units of a Product that are in the warehouse now. It is never negative and has an upper limit of 1,000,000,000. A Product with no Stock movements has a Stock level of 0.
+_Avoid_: Balance, quantity on hand, inventory count
+
+**Stock movement**:
+One record that changes the Stock level of one Product: a Receipt or a Write-off. It has a positive whole quantity, an optional note, the Employee's Account that recorded it, and a time set by the server. A Stock movement is never edited or deleted, by any Role. A mistake is corrected with a Stock movement of the opposite kind.
+_Avoid_: Transaction, transfer, stock entry, adjustment
+
+**Receipt**:
+A Stock movement that adds units of a Product to the warehouse (Ukrainian: прихід).
+_Avoid_: Delivery, intake, inbound, stock-in
+
+**Write-off**:
+A Stock movement that removes units of a Product from the warehouse (Ukrainian: списання). A Write-off larger than the Stock level is refused.
+_Avoid_: Issue, outbound, stock-out, withdrawal
+
+**Movement history**:
+The list of all Stock movements of one Product, newest first, with the recording Account's username.
+_Avoid_: Audit log, ledger
